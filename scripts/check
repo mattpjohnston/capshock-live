@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+pnpm run typecheck
+pnpm run format:check
+pnpm exec oxlint --type-aware --deny-warnings .
+pnpm exec knip
+pnpm run build
+pnpm run test:e2e
+pnpm run test:browser

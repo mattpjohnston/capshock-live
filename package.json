@@ -3,22 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.31.0",
-  "engines": {
-    "node": ">=24"
-  },
   "scripts": {
-    "dev": "cf dev",
+    "format:check": "oxfmt --check .",
+    "dev": "pnpm run db:local && cf dev --mode development",
     "build": "cf build",
     "deploy": "cf deploy",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit",
-    "test:e2e": "node --test tests/e2e.test.mjs"
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local",
+    "test:browser": "node --test tests/browser.test.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@cloudflare/vite-plugin": "^2.0.0",
     "cf": "^1.4.0",
+    "fast-check": "^5.0.1",
+    "knip": "^6.59.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "playwright": "^1.66.1",
     "typescript": "^7.0.2",
     "vite": "^8.0.0"
-  }
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.31.0"
 }

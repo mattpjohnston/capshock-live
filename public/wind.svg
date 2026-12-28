@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 240" width="460" height="240" fill="none">
+<defs>
+ <radialGradient id="sky" cx="77%" cy="70%" r="65%"><stop stop-color="#196759"/><stop offset="1" stop-color="#111720"/></radialGradient>
+ <linearGradient id="fade"><stop stop-color="#111720"/><stop offset=".54" stop-color="#111720" stop-opacity="0"/></linearGradient>
+ <linearGradient id="blade" x2=".8" y2="1"><stop stop-color="#a8fbe3"/><stop offset=".9" stop-color="#489b91"/></linearGradient>
+ <linearGradient id="hill" x2="0" y2="1"><stop stop-color="#194742"/><stop offset="1" stop-color="#102229"/></linearGradient>
+ <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r=".85" fill="#82d7c1" opacity=".22"/></pattern>
+ <path id="fin" d="M-1-3 -4-21Q-3-35 0-75Q2-76 2-19L1-3Z"/>
+ <g id="turbine" fill="url(#blade)">
+  <path d="M-1.6 0H1.6L4 126H-4Z"/><path fill="#255d58" d="M1 4 1.9 7 4 126H1Z"/>
+  <g transform="rotate(13)"><use href="#fin"/><use href="#fin" transform="rotate(120)"/><use href="#fin" transform="rotate(240)"/></g>
+  <circle r="4.4" fill="#a0ebdb"/><circle r="2.4" fill="#48877e"/>
+ </g>
+</defs>
+<path fill="url(#sky)" d="M0 0H460V240H0Z"/>
+<path fill="url(#dots)" d="M120 0H460V240H120Z"/>
+<circle cx="342" cy="150" r="124" stroke="#8fe4d4" opacity=".08"/>
+<circle cx="342" cy="150" r="94" stroke="#8fe4d4" opacity=".1"/>
+<path fill="#215751" d="M80 204Q165 147 247 169T400 156L460 139V240H80Z"/>
+<use href="#turbine" transform="translate(207 140) scale(.41)" opacity=".53"/>
+<use href="#turbine" transform="translate(425 113) scale(.59)" opacity=".67"/>
+<path fill="#19443f" d="M120 210Q158 164 259 182T460 158V240H120Z"/>
+<use href="#turbine" transform="translate(259 118) scale(.71)" opacity=".87"/>
+<path d="M30 211Q110 152 230 191T460 177V240H30Z" fill="url(#hill)" stroke="#357665"/>
+<use href="#turbine" transform="translate(352 85)"/>
+<path d="M104 243Q206 202 308 202T460 173V242Z" fill="#113632" stroke="#398273"/>
+<path d="M150 240Q230 210 327 211T460 185M170 242Q249 216 337 218T460 195M184 246Q261 224 352 225T464 204M226 244Q270 232 360 232T468 212" stroke="#286056" stroke-width=".8"/>
+<path fill="url(#fade)" d="M0 0H460V240H0Z"/>
+</svg>

@@ -1,7 +1,158 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.ts";
-
-test("worker module exports fetch handler", () => {
-  assert.equal(typeof worker.fetch, "function");
+import * as fc from "fast-check";
+import { get, mid, setup } from "./feeds.mjs";
+function post(path, body, env) {
+  return get("/api/" + path, env, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+await test("health does not depend on feeds", async () => {
+  const r = await get("/health");
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).service, "capshock-live");
+});
+await test("instrument, chromeless embed and share card credit the sources", async (t) => {
+  setup(t);
+  for (const path of ["/", "/embed", "/api/card.svg"]) {
+    const r = await get(path);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("content-type"), path.endsWith("svg") ? /image\/svg\+xml/ : /text\/html/);
+    const body = await r.text();
+    for (const credit of [
+      "Contains BMRS data © Elexon Limited copyright and database right 2026.",
+      "Carbon Intensity data by NESO (CC BY 4.0).",
+      "Ofgem Q1 2027 Energy Price Cap figures (UK Open Government Licence v3.0).",
+    ]) {
+      assert.ok(body.includes(credit), credit);
+    }
+    assert.doesNotMatch(body, /matt|johnston/i);
+    assert.match(body, /7\.23/);
+    if (path === "/embed") assert.doesNotMatch(body, /CapShock|Get alerts|<header|checkout/i);
+    if (path.endsWith("svg")) assert.match(body, /width="1200" height="675"/);
+  }
+});
+await test("settlement prices, positive supply and distinct constraint acceptances", async (t) => {
+  setup(t);
+  for (const path of ["/api/snapshot", "/api/export.json"]) {
+    const data = await (await get(path)).json();
+    assert.equal(data.price, 7.228);
+    assert.equal(data.cap, 32.69);
+    assert.equal(data.prices.length, 1);
+    assert.equal(data.fuel.mix[0].percent, 40);
+    assert.equal(data.constraints.length, 1);
+    assert.equal(data.carbon.actual, 81);
+  }
+  const csv = await get("/api/export.csv");
+  assert.match(csv.headers.get("content-type"), /text\/csv/);
+  assert.match(await csv.text(), /2026-12-28T17:00:00Z,35,72.28,7.228/);
+});
+await test("negative wholesale is distinct from absent data", async (t) => {
+  setup(t, { MID: [{ ...mid, price: -2.5 }], FUELINST: [], BOALF: null });
+  assert.match(await (await get("/")).text(), /NEGATIVE WHOLESALE/);
+  const data = await (await get("/api/snapshot")).json();
+  assert.equal(data.price, -0.25);
+  assert.equal(data.fuel, null);
+  assert.equal(data.constraints, null);
+});
+await test("old readings and failed feeds never turn into current zeroes", async (t) => {
+  setup(t, { intensity: { data: [] }, BOALF: [] });
+  t.mock.timers.tick(3600000);
+  const data = await (await get("/api/snapshot")).json();
+  assert.equal(data.price, null);
+  assert.equal(data.fuel, null);
+  assert.equal(data.carbon, null);
+  assert.deepEqual(data.constraints, []);
+});
+await test("regional validation, GB coverage and zero intensity forecast", async (t) => {
+  setup(t);
+  const region = await (await get("/api/regional?postcode=eh1")).json();
+  assert.equal(region.name, "South Scotland");
+  assert.equal(region.forecast, 0);
+  assert.equal((await get("/api/regional?postcode=BT1")).status, 404);
+  assert.equal((await get("/api/regional?postcode=EH1%202AB")).status, 400);
+});
+await test("validate writes and fail closed without test checkout or storage", async () => {
+  assert.equal((await post("checkout", { plan: "free" })).status, 400);
+  for (const plan of ["monthly", "yearly"]) {
+    const response = await post("checkout", { plan });
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /test/i);
+  }
+  assert.equal((await post("alerts", { email: "invalid" })).status, 400);
+  assert.equal((await post("alerts", { email: "reader@example.org" })).status, 503);
+  assert.equal((await get("/api/checkout")).status, 405);
+});
+await test("every traded £/MWh quote converts to tenths in p/kWh, including zero", async (t) => {
+  const quote = { ...mid };
+  setup(t, { MID: [quote] });
+  await fc.assert(
+    fc.asyncProperty(fc.integer({ min: -50000, max: 500000 }), async (pennies) => {
+      quote.price = pennies / 100;
+      const data = await (await get("/api/snapshot")).json();
+      assert.equal(data.price, pennies / 1000);
+    }),
+    { examples: [[0], [-100], [32690]], seed: 20270101 },
+  );
+});
+await test("freshness cutoff is exclusive and a failed feed cannot suppress the rest", async (t) => {
+  setup(t, { FUELINST: null });
+  t.mock.timers.tick(45 * 60000 - 1);
+  assert.equal((await (await get("/api/snapshot")).json()).price, 7.228);
+  t.mock.timers.tick(1);
+  assert.equal((await (await get("/api/snapshot")).json()).price, null);
+});
+await test("a new UTC day keeps the last quote out of today's curve until the first settlement", async (t) => {
+  setup(t, { MID: [{ ...mid, startTime: "2026-12-28T23:30:00Z", settlementPeriod: 48 }] });
+  t.mock.timers.tick((6 * 60 + 15) * 60000);
+  const result = await (await get("/api/snapshot")).json();
+  assert.equal(result.price, 7.228);
+  assert.deepEqual(result.prices, []);
+  assert.match(await (await get("/")).text(), /Yesterday 23:30 UTC/);
+});
+await test("invalid or cross-origin writes cannot start checkout or create signups", async () => {
+  for (const path of ["/api/alerts", "/api/checkout"]) {
+    const invalid = await get(path, {}, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+    assert.equal(invalid.status, 400);
+    const oversized = await get(
+      path,
+      {},
+      { method: "POST", headers: { "content-type": "application/json" }, body: " ".repeat(2049) },
+    );
+    assert.equal(oversized.status, 413);
+    const cross = await get(
+      path,
+      {},
+      { method: "POST", headers: { origin: "https://example.org", "content-type": "application/json" }, body: "{}" },
+    );
+    assert.equal(cross.status, 403);
+  }
+});
+await test("Stripe subscription requests use fixed GBP amounts and never expose upstream errors", async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    sent.push([url, init.method, Object.fromEntries(init.body)]);
+    return Response.json({ error: "internal details" }, { status: 400 });
+  });
+  for (const [plan, interval, amount] of [
+    ["monthly", "month", "700"],
+    ["yearly", "year", "1900"],
+  ]) {
+    const result = await post(
+      "checkout",
+      { plan, amount: 1 },
+      { STRIPE_TEST_SECRET_KEY: "sk_test_" + crypto.randomUUID() },
+    );
+    assert.equal(result.status, 502);
+    assert.doesNotMatch(await result.text(), /internal details/);
+    const [url, method, fields] = sent.at(-1);
+    assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
+    assert.equal(method, "POST");
+    assert.equal(fields.mode, "subscription");
+    assert.equal(fields["line_items[0][price_data][unit_amount]"], amount);
+    assert.equal(fields["line_items[0][price_data][currency]"], "gbp");
+    assert.equal(fields["line_items[0][price_data][recurring][interval]"], interval);
+  }
 });
