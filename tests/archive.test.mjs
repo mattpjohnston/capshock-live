@@ -3,9 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { heldEnergy, instructions, notifications } from "../src/curtailment.ts";
-import worker from "../src/index.ts";
 import { database } from "./database.mjs";
-import { get, mid, setup } from "./feeds.mjs";
+import { get, mid, setup, worker } from "./feeds.mjs";
 
 const hour = 60 * 60 * 1000;
 const now = Date.parse("2026-12-28T17:45:00Z");
@@ -191,7 +190,8 @@ await test("a flat accepted instruction holds 47.5 MWh of wind below plan for 30
   ]);
   const page = await (await get("/")).text();
   assert.match(page, /Viking Energy wind farm unit 1/);
-  assert.match(page, /47\.5<small> MWh/);
+  assert.match(page, /0\.095<small> GW<\/small><\/data> of wind held back/);
+  assert.match(page, /95<small> MW/);
   assert.match(page, /£3,433<\/data>/);
   assert.doesNotMatch(page, /£\/hr|£3,433\.30/);
   const csv = await (await get("/api/export.csv")).text();

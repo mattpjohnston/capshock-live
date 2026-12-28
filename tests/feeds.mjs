@@ -1,4 +1,7 @@
-import worker from "../src/index.ts";
+import { runnerImport } from "vite";
+// Node's type stripping does not compile JSX. Use the same TSX transform as the Worker build.
+const { module } = await runnerImport("./src/index.ts", { configFile: false });
+export const worker = module.default;
 const now = Date.parse("2026-12-28T17:45:00Z");
 const startTime = "2026-12-28T17:00:00Z";
 export const mid = { dataProvider: "APXMIDP", startTime, price: 72.28, volume: 10, settlementPeriod: 35 };

@@ -1,3 +1,5 @@
+import { guides, llms, robots, sitemap } from "./discovery.ts";
+import { guide, notFound } from "./guides.tsx";
 import { postcodePattern, emailPattern } from "./inputs.ts";
 import { collectArchive, csv, object, snapshot } from "./data.ts";
 import { ogPng } from "./og.ts";
@@ -76,6 +78,20 @@ export default {
         },
       });
     }
+    if (path === "/robots.txt") return new Response(robots);
+    if (path === "/llms.txt") return new Response(llms);
+    if (path === "/sitemap.xml") {
+      try {
+        return new Response(await sitemap(env.ALERTS), {
+          headers: { "Content-Type": "application/xml; charset=utf-8" },
+        });
+      } catch {
+        return error("Sitemap temporarily unavailable.", 503);
+      }
+    }
+    const route = guides.get(path);
+    if (route) return html(guide(route, await snapshot(url.origin, ctx, env.ALERTS)));
+    if (path.startsWith("/region/") || path === "/region") return html(notFound(), false, 404);
     const range = url.searchParams.get("range") ?? "24h";
     if (range !== "24h" && range !== "7d" && range !== "30d") return error("Choose 24h, 7d or 30d.", 400);
     if (path === "/api/history") {
@@ -111,18 +127,23 @@ export default {
         });
       default: {
         const embed = path === "/embed";
-        return new Response(page(s, embed, range, archive, isLiveStripe(env), active?.alert_below), {
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy":
-              "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors " +
-              (embed ? "*" : "'none'"),
-          },
-        });
+        return html(page(s, embed, range, archive, isLiveStripe(env), active?.alert_below), embed);
       }
     }
   },
 } satisfies ExportedHandler<Env>;
+
+function html(body: string, embed = false, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy":
+        "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors " +
+        (embed ? "*" : "'none'"),
+    },
+  });
+}

@@ -12,10 +12,14 @@ async function checkAccessibility(page) {
     [],
   );
 }
-async function dashboard(t, env = {}, feeds = {}) {
+async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], hasTouch: true });
+  const context = await browser.newContext({
+    javaScriptEnabled,
+    permissions: ["clipboard-read", "clipboard-write"],
+    hasTouch: true,
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
@@ -84,7 +88,7 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     if (width === 1280) assert.equal(bounds.heading, 0);
     assert.ok(bounds.bill <= height && bounds.rates <= height);
     await page
-      .getByText(/Typical bill.*$/, { exact: false })
+      .getByText(/Typical gas and electricity bill.*Oct–Dec 2026/, { exact: false })
       .first()
       .waitFor();
     await button("Export").click();
@@ -304,4 +308,42 @@ await test("inspect negative and isolated prices by pointer, touch, keyboard and
     ),
   );
   assert.deepEqual(errors, []);
+});
+
+await test("the public guides work through ordinary links with no script bundle, at desktop and mobile widths", async (t) => {
+  const { page, errors } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  await page.locator('footer a[href="/region/london"]').click();
+  for (const path of [
+    "/region/london",
+    "/ofgem-price-cap-q1-2027",
+    "/uk-wholesale-electricity-price-today",
+    "/gb-wind-curtailment-live",
+  ]) {
+    if (new URL(page.url()).pathname !== path) await page.locator('footer a[href="' + path + '"]').click();
+    assert.equal(new URL(page.url()).pathname, path);
+    assert.equal(await page.locator("script:not([type='application/ld+json'])").count(), 0);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path + " " + width);
+      if (width === 390) await checkAccessibility(page);
+    }
+  }
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Home").click();
+  await page.getByRole("button", { name: "Join alert waitlist" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+await test("without JavaScript the dashboard exposes its table, regional directory and downloads", async (t) => {
+  const { page } = await dashboard(t, {}, {}, false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://capshock.live/");
+  assert.ok(await page.locator("#settlements").isVisible());
+  assert.equal(await page.getByRole("button").count(), 0);
+  assert.equal(await page.getByRole("link", { name: "share card" }).getAttribute("href"), "/api/card.svg");
+  await page.getByRole("link", { name: "regional rates table" }).click();
+  assert.equal(await page.locator(".matrix tbody tr").count(), 14);
+  await page.getByRole("table").getByText("London", { exact: true }).click();
+  assert.match(await page.locator("main").innerText(), /33\.08 p\/kWh/);
 });

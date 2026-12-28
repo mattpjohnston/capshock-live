@@ -3,8 +3,8 @@ version: alpha
 name: CapShock Live
 description: A dark instrument for comparing GB wholesale electricity prices with the Ofgem retail rate.
 colors:
-  base: "#101112"
-  panel: "#191A1C"
+  base: "#090c11"
+  panel: "#121720"
   line: "#323437"
   selected: "#282A2C"
   ink: "#F5F6F7"

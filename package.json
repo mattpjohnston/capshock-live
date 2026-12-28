@@ -10,9 +10,12 @@
     "deploy": "cf deploy",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit",
-    "test:e2e": "node --test tests/e2e.test.mjs tests/archive.test.mjs tests/rates.test.mjs tests/stripe.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs tests/discovery.test.mjs tests/archive.test.mjs tests/rates.test.mjs tests/stripe.test.mjs",
     "db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local",
     "test:browser": "node --test tests/browser.test.mjs"
+  },
+  "dependencies": {
+    "hono": "^5.0.6"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
