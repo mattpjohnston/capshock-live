@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { AxeBuilder } from "@axe-core/playwright";
+import { database } from "./database.mjs";
 import { setup, get } from "./feeds.mjs";
 
 async function checkAccessibility(page) {
@@ -11,7 +12,7 @@ async function checkAccessibility(page) {
     [],
   );
 }
-await test("keyboard, mobile lookup, refresh recovery and share card", async (t) => {
+async function dashboard(t, env = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -27,21 +28,27 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     if (/^\/(?:app.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
       return route.fulfill({ path: "public" + url.pathname });
     }
-    const response = await get(
-      url.pathname + url.search,
-      {},
-      {
-        method: req.method(),
-        headers: req.headers(),
-        body: req.postData(),
-      },
-    );
+    const response = await get(url.pathname + url.search, env, {
+      method: req.method(),
+      headers: await req.allHeaders(),
+      body: req.postData(),
+    });
     return route.fulfill({
       status: response.status,
       headers: Object.fromEntries(response.headers),
       body: await response.text(),
     });
   });
+  return {
+    page,
+    errors,
+    network: (available) => {
+      offline = !available;
+    },
+  };
+}
+await test("keyboard, mobile lookup, refresh recovery and share card", async (t) => {
+  const { page, errors, network } = await dashboard(t);
   await page.goto("https://capshock.live/");
   await page.evaluate(() => document.fonts.ready);
   await checkAccessibility(page);
@@ -107,17 +114,98 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
   await postcode.fill("EH1");
   await button("Look up postcode").click();
   await page.getByText(/South Scotland/).waitFor();
+  await page.getByText("32.57 p/kWh").waitFor();
+  await page.getByText("+£445/yr").waitFor();
   await checkAccessibility(page);
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-  offline = true;
+  network(false);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByText("Stale", { exact: true }).waitFor();
-  offline = false;
+  network(true);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByRole("main").getByText("Live", { exact: true }).waitFor();
   assert.equal(await postcode.inputValue(), "EH1");
   assert.equal(await button("Price table").getAttribute("aria-pressed"), "true");
   await page.goto("https://capshock.live/embed");
   await checkAccessibility(page);
+  assert.deepEqual(errors, []);
+});
+
+await test("Range links retain gaps and Pro return activates alerts and exports", async (t) => {
+  const db = database(t);
+  const env = { ALERTS: db, STRIPE_TEST_SECRET_KEY: "sk_test_" + crypto.randomUUID() };
+  const { page, errors } = await dashboard(t, env);
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://capshock.live/?range=7d");
+  await page.getByText("No prices in this range").first().waitFor();
+  for (const [start, price] of [
+    ["2026-12-23T00:00:00Z", 50],
+    ["2026-12-27T00:00:00Z", null],
+    ["2026-12-28T00:00:00Z", 80],
+  ]) {
+    db.prepare(
+      "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at) VALUES (?,?,1,?,'Elexon BMRS',CURRENT_TIMESTAMP)",
+    )
+      .bind(start, start.slice(0, 10), price)
+      .run();
+  }
+  for (const [range, coverage] of [
+    ["30d", "2 of 1440 prices"],
+    ["24h", "1 of 48 prices"],
+    ["7d", "2 of 336 prices"],
+  ]) {
+    await page.getByRole("link", { name: range, exact: true }).click();
+    await page.waitForURL("**/?range=" + range);
+    await page.getByText(coverage).waitFor();
+    assert.equal(await page.locator(".range [aria-current]").textContent(), range);
+    assert.doesNotMatch(await page.locator(".trace").getAttribute("d"), /L/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const snippet = page.getByLabel("Live iframe");
+  assert.ok((await snippet.inputValue()).includes('/embed?range=7d"'));
+  const preview = page.getByRole("link", { name: "Preview embed" });
+  assert.equal(await preview.getAttribute("href"), "/embed?range=7d");
+  assert.ok(await snippet.evaluate((el) => el.clientHeight >= el.scrollHeight && el.clientWidth >= el.scrollWidth));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Price table" }).click();
+  const refreshed = page.waitForResponse("**/?range=7d");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await refreshed;
+  await page.getByRole("cell", { name: "12-23 00:00" }).waitFor();
+  await page.getByLabel("Outward postcode").fill("SW1A");
+  await page.getByText("33.08 p/kWh").waitFor();
+  await page.getByText(/postcode estimate/).waitFor();
+  await checkAccessibility(page);
+
+  const session = "cs_test_" + crypto.randomUUID().replaceAll("-", "");
+  db.prepare(
+    "INSERT INTO pro_entitlements(stripe_session_id,plan,access_token) VALUES (?,'yearly',lower(hex(randomblob(32))))",
+  )
+    .bind(session)
+    .run();
+  await page.goto("https://capshock.live/?pro_session=" + session);
+  await page.waitForURL("https://capshock.live/");
+  await page.getByRole("button", { name: "Price alerts" }).click();
+  await page.getByLabel("Alert below").fill("8");
+  await page.getByRole("button", { name: "Save alert" }).click();
+  await page.getByText("Alert set below 8 p/kWh.").waitFor();
+  await checkAccessibility(page);
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page
+    .getByRole("alert")
+    .getByText(/Price alert/)
+    .waitFor();
+  await page.getByRole("button", { name: "Export" }).click();
+  await page.getByRole("link", { name: "History CSV" }).waitFor();
+  await checkAccessibility(page);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Price alerts" }).click();
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await page.getByText("Alerts are off.").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#alarm").textContent(), "");
   assert.deepEqual(errors, []);
 });

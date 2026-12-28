@@ -13,18 +13,29 @@ async function refresh() {
   if (updating || document.hidden) return;
   updating = true;
   try {
-    const response = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(9000) });
+    const response = await fetch(location.pathname + location.search, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(9000),
+    });
     if (!response.ok) throw Error();
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
     if (!doc.querySelector("#status")) throw Error();
     select("main").className = doc.querySelector("main").className;
-    for (const id of ["quote", "mix", "carbon", "count", "latest", "records", "settlements"]) {
+    for (const id of ["quote", "mix", "carbon", "turn-down", "count", "latest", "records", "settlements", "coverage"]) {
       document.getElementById(id).replaceWith(doc.getElementById(id));
     }
     select(".graph").replaceChildren(doc.querySelector(".plot"));
     select("#offline").textContent = "";
+    const alarm = select("#alarm");
+    if (alarm) {
+      const next = doc.querySelector("#alarm");
+      alarm.dataset.price = next.dataset.price;
+      alarm.dataset.below = next.dataset.below;
+      checkPrice();
+    }
     lastCheck = Date.now();
   } catch {
+    if (select("#alarm")) select("#alarm").textContent = "";
     statusNode().className = "delayed";
     select("#status strong").textContent = "Stale";
     select("#offline").textContent = "Refresh failed. Showing the last snapshot. We'll try again in a minute.";
@@ -60,18 +71,17 @@ document.addEventListener("click", (event) => {
 select(".graph").addEventListener("pointermove", (event) => {
   const plot = select(".plot");
   const box = plot.getBoundingClientRect();
-  const slot = Math.round(((event.clientX - box.left) * 48) / box.width);
-  const row = [...select(".table tbody").rows].find((r) => {
-    const [h, m] = r.cells[0].textContent.split(":").map(Number);
-    return slot === h * 2 + m / 30;
-  });
+  const periods = Number(plot.dataset.periods);
+  const slot = Math.round(((event.clientX - box.left) * periods) / box.width);
+  const row = select(`#settlements tr[data-slot="${slot}"]`);
   const out = plot.querySelector("output");
   out.hidden = !row;
   if (row) {
     const when = document.createElement("time");
     when.textContent = row.cells[0].textContent + " UTC";
     out.replaceChildren(when, measurement(row.cells[2].textContent, " p/kWh"));
-    out.style.left = Math.max(29, Math.min(71, (slot * 100) / 48)) + "%";
+    const edge = Math.min(box.width / 2, out.offsetWidth / 2);
+    out.style.left = Math.max(edge, Math.min(box.width - edge, (slot * box.width) / periods)) + "px";
   }
 });
 select(".graph").addEventListener("pointerleave", () => {
@@ -122,21 +132,59 @@ async function showArea(submitted) {
     if (signal.aborted) return;
     const title = document.createElement("strong");
     title.textContent = code + " " + data.name;
-    const forecast = document.createElement("span");
-    forecast.append(measurement(data.forecast, " gCO₂/kWh"), " forecast");
-    const source = document.createElement("div");
-    source.className = "source";
-    const when = document.createElement("time");
-    when.dateTime = data.time;
-    when.textContent = data.time.slice(0, 10) + " " + data.time.slice(11, 16) + " UTC";
-    source.append("NESO Carbon Intensity", when);
-    const fuels = document.createElement("ul");
-    for (const part of data.mix.filter((m) => m.percent > 0).toSorted((a, b) => b.percent - a.percent)) {
-      const item = document.createElement("li");
-      item.append(part.fuel, measurement(part.percent, "%"));
-      fuels.append(item);
+    const cap = data.cap;
+    const source = document.createElement("a");
+    source.href = cap.sourceUrl;
+    source.textContent = cap.source;
+    const rates = document.createElement("dl");
+    rates.className = "readings";
+    function rate(label, value, unit) {
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const detail = document.createElement("dd");
+      detail.append(measurement(value, unit));
+      const row = document.createElement("div");
+      row.append(term, detail);
+      rates.append(row);
     }
-    out.replaceChildren(title, document.createTextNode(data.dno), forecast, source, fuels);
+    rate("Electricity", cap.electricityUnitPence.toFixed(2), " p/kWh");
+    rate("Standing charge", cap.electricityStandingPence.toFixed(2), " p/day");
+    rate("Gas", cap.gasUnitPence.toFixed(2), " p/kWh");
+    rate("Standing charge", cap.gasStandingPence.toFixed(2), " p/day");
+    rate("Typical dual fuel", "£" + cap.annualPounds.toLocaleString("en-GB"), "/yr");
+    rate("Change since Oct 2026", "+£" + cap.annualDeltaPounds, "/yr");
+    const operator = document.createElement("span");
+    operator.textContent = data.dno + (cap.estimated ? " (postcode estimate)" : "");
+    const heading = document.createElement("h3");
+    heading.textContent = "Direct Debit rates";
+    out.replaceChildren(title, operator, heading, source, rates);
+    if (!data.time || data.forecast === null) {
+      const note = document.createElement("p");
+      note.textContent = "NESO forecast unavailable. A postcode can cross network boundaries.";
+      out.append(note);
+    } else {
+      const forecast = document.createElement("h3");
+      forecast.append("Grid forecast ", measurement(data.forecast, " gCO₂/kWh"));
+      const provider = document.createElement("div");
+      provider.className = "source";
+      const when = document.createElement("time");
+      when.dateTime = data.time;
+      when.textContent = data.time.slice(0, 10) + " " + data.time.slice(11, 16) + " UTC";
+      provider.append("NESO Carbon Intensity", when);
+      const fuels = document.createElement("ul");
+      for (const part of data.mix.filter((m) => m.percent > 0).toSorted((a, b) => b.percent - a.percent)) {
+        const item = document.createElement("li");
+        item.append(part.fuel, measurement(part.percent, "%"));
+        fuels.append(item);
+      }
+      out.append(forecast, provider, fuels);
+    }
+    for (const text of cap.locationAttributions) {
+      const credit = document.createElement("span");
+      credit.className = "credit";
+      credit.textContent = text;
+      out.append(credit);
+    }
   } catch (err) {
     if (signal.aborted) return;
     out.textContent = message(err);
@@ -171,7 +219,7 @@ for (const button of plans) button.addEventListener("click", () => void checkout
 async function checkout(button) {
   for (const plan of plans) plan.disabled = true;
   const out = select("#checkout");
-  out.textContent = "Opening test checkout…";
+  out.textContent = "Opening checkout…";
   try {
     const { url } = await request("checkout", { plan: button.dataset.plan });
     location.assign(url);
@@ -210,3 +258,73 @@ select("#png")?.addEventListener("click", async () => {
     select("#share [role=status]").textContent = "PNG unavailable. Download the SVG instead.";
   }
 });
+
+function checkPrice() {
+  const alarm = select("#alarm");
+  if (!alarm) return;
+  const { price, below } = alarm.dataset;
+  if (price && below && Number(price) < Number(below) && !select("#offline").textContent) {
+    if (alarm.dataset.shown === below && alarm.hasChildNodes()) return;
+    alarm.dataset.shown = below;
+    alarm.replaceChildren();
+    alarm.append("Price alert. Wholesale is below ", measurement(below, " p/kWh"), ".");
+  } else alarm.replaceChildren();
+}
+checkPrice();
+
+select("#watch")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const out = form.querySelector("[role=status]");
+  const controls = form.querySelectorAll("button,input");
+  const below = event.submitter?.value === "off" ? null : form.elements.below.valueAsNumber;
+  for (const el of controls) el.disabled = true;
+  out.textContent = "Saving…";
+  try {
+    await request("pro/alert", { below });
+    select("#alarm").dataset.below = below ?? "";
+    checkPrice();
+    out.textContent = below === null ? "Alerts are off." : "Alert set below " + below + " p/kWh.";
+  } catch (err) {
+    out.textContent = message(err);
+  } finally {
+    for (const el of controls) el.disabled = false;
+  }
+});
+
+async function confirmCheckout() {
+  const status = select("#pro-update");
+  if (!status) return;
+  const url = new URL(location.href);
+  const session = url.searchParams.get("pro_session");
+  const cancelled = url.searchParams.get("checkout") === "cancelled";
+  if (!session && !cancelled) return;
+  url.searchParams.delete("pro_session");
+  url.searchParams.delete("checkout");
+  history.replaceState(null, "", url);
+  if (cancelled) {
+    status.textContent = "Checkout cancelled.";
+    return;
+  }
+  async function verify() {
+    status.textContent = "Checking Pro access…";
+    for (const delay of [0, 1000, 2000, 4000, 8000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      try {
+        const result = await request("pro/status?session_id=" + encodeURIComponent(session));
+        if (result.active) {
+          location.replace(url.href);
+          return;
+        }
+      } catch {
+        break;
+      }
+    }
+    const retry = document.createElement("button");
+    retry.textContent = "Check again";
+    retry.addEventListener("click", () => void verify());
+    status.replaceChildren("Pro access is unconfirmed. ", retry);
+  }
+  await verify();
+}
+void confirmCheckout();

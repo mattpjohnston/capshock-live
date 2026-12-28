@@ -1,3 +1,4 @@
+import { halfHour, periods as counts } from "./archive.ts";
 import { cap, type Snapshot } from "./data.ts";
 
 export const time = (value: string) => value.slice(11, 16);
@@ -14,10 +15,30 @@ export function comparison(s: Snapshot) {
 const green = "#43e6ac",
   highPrice = "#ffc263",
   red = "#ff7575";
-const hours = [0, 4, 8, 12, 16, 20, 24];
 
-export function chart(s: Snapshot, share = false) {
-  const points = s.prices;
+export type Series = {
+  points: { start: string; penceKwh: number; gbpMwh: number }[];
+  start: number;
+  periods: number;
+};
+
+export function today(s: Snapshot): Series {
+  return { points: s.prices, start: Date.parse(s.at.slice(0, 10) + "T00:00:00Z"), periods: counts["24h"] };
+}
+const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+export function chart(s: Snapshot, share = false, { points, start: windowStart, periods } = today(s)) {
+  const divisions = periods === counts["7d"] ? 7 : 6;
+  const axis = Array.from({ length: divisions + 1 }, (_, i) => {
+    const at = new Date(windowStart + (i * periods * halfHour) / divisions);
+    const label =
+      periods > counts["24h"]
+        ? dayFormat.format(at)
+        : i === divisions && at.getUTCHours() === 0 && at.getUTCMinutes() === 0
+          ? "24:00"
+          : time(at.toISOString());
+    return { x: (720 * i) / divisions, label, minor: (i % 2 === 1 && i !== divisions) || (divisions === 7 && i === 6) };
+  });
   const values = points.map((p) => p.penceKwh);
   const low = Math.min(0, ...values),
     high = Math.max(0, ...values);
@@ -28,25 +49,33 @@ export function chart(s: Snapshot, share = false) {
   const top = split ? Math.max(2 * step, Math.ceil(high / step) * step) : Math.max(cap, high);
   const start = split ? 84 : 36;
   const y = (value: number) => (split && value === cap ? 32 : start + ((top - value) / (top - bottom)) * (288 - start));
-  const midnight = Date.parse(s.at.slice(0, 10) + "T00:00:00Z");
   const ticks = [];
   for (let n = bottom; n <= top; n += step) if (Math.abs(y(n) - y(cap)) > 18) ticks.push(n);
-  const xy = points.map((p) => ({ x: (Date.parse(p.start) - midnight) / 120000, y: y(p.penceKwh), ...p }));
+  const xy = points.map((p) => ({
+    x: Number((((Date.parse(p.start) - windowStart) * 720) / (halfHour * periods)).toFixed(3)),
+    y: y(p.penceKwh),
+    ...p,
+  }));
   const trace = xy
     .map((p, i) => {
       const previous = xy[i - 1];
-      return (previous && p.x - previous.x === 15 ? "L" : "M") + p.x + " " + p.y.toFixed(2);
+      return (
+        (previous && Date.parse(p.start) - Date.parse(previous.start) === halfHour ? "L" : "M") +
+        p.x +
+        " " +
+        p.y.toFixed(2)
+      );
     })
     .join("");
   const last = xy.at(-1);
   const marks = xy
     .map((p) => {
       const current = p.start === s.current?.start;
-      const size = current ? 9 : 4;
+      const size = current ? 9 : periods === counts["24h"] ? 4 : 2;
       return `<rect class="sample" x="${p.x / 7.2}%" y="${p.y / 2.88}%" width="${size}" height="${size}" transform="translate(${-size / 2} ${-size / 2})" fill="${p.penceKwh < cap ? green : highPrice}"/>`;
     })
     .join("");
-  const grid = ticks.map((n) => `M0 ${y(n)}H720`).join("") + hours.map((n) => `M${n * 30} 32V288`).join("");
+  const grid = ticks.map((n) => `M0 ${y(n)}H720`).join("") + axis.map(({ x }) => `M${x} 32V288`).join("");
   const svg = `<svg aria-hidden="true" ${share ? 'x="80" y="224" width="1040" height="240"' : 'width="100%" height="100%"'} overflow="visible">
     <svg viewBox="0 0 720 288" preserveAspectRatio="none" overflow="visible" fill="none">
       <path d="${grid}" stroke="#2b2e31" vector-effect="non-scaling-stroke"/>
@@ -71,15 +100,14 @@ export function chart(s: Snapshot, share = false) {
   }
   const labels =
     ticks.map((n) => `<span class="ytick" style="top:${y(n) / 2.88}%">${n}</span>`).join("") +
-    hours
+    axis
       .map(
-        (n) =>
-          `<span class="xtick${n % 8 ? " minor" : ""}" style="left:${(n / 24) * 100}%">${String(n).padStart(2, "0")}:00</span>`,
+        ({ x, label, minor }) => `<span class="xtick${minor ? " minor" : ""}" style="left:${x / 7.2}%">${label}</span>`,
       )
       .join("");
-  return `<div class="plot" role="img" aria-label="Today's half-hourly wholesale prices in pence per kilowatt hour, UTC. ${split ? "The scale breaks below the cap." : ""} Use the table for exact prices.">
+  return `<div class="plot" data-periods="${periods}" role="img" aria-label="GB half-hourly wholesale prices in pence per kilowatt hour, UTC. ${split ? "The scale breaks below the cap." : ""} Use the table for exact prices.">
     ${svg}${labels}
     <div class="reference" style="top:${y(cap) / 2.88}%"><span>1 Jan 2027 Ofgem cap</span><span>${cap} p/kWh</span></div>
-    ${!points.length ? '<span class="empty">No prices available for today</span>' : ""}
+    ${!points.length ? '<span class="empty">No prices in this range</span>' : ""}
     <output hidden></output></div>`;
 }

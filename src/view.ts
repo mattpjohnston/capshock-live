@@ -1,4 +1,5 @@
-import { chart, comparison, price, time } from "./chart.ts";
+import { halfHour, periods, type HistoryRange, type history } from "./archive.ts";
+import { chart, comparison, price, time, today, type Series } from "./chart.ts";
 import { source, type Snapshot } from "./data.ts";
 import { icon } from "./icons.ts";
 
@@ -55,12 +56,66 @@ function actions(s: Snapshot, limit?: number) {
 function actionTable(s: Snapshot, all = false) {
   return `<table aria-label="System operator flagged acceptances"><thead><tr><th>Time UTC</th><th>BM unit</th><th>Acceptance</th></tr></thead><tbody id="${all ? "records" : "latest"}">${actions(s, all ? undefined : 4)}</tbody></table>`;
 }
+const turnDownRow = (name: string, mwh: number, valuePerHour: number) =>
+  `<tr><th scope="row">${name}</th><td><data>${price(mwh)} <small>MWh</small></data></td><td><data>${price(valuePerHour)} <small>£/hr</small></data></td></tr>`;
+function turnDown(s: Snapshot) {
+  const value = s.turnDown;
+  if (!value) return "<p>Turn-down data unavailable.</p>";
+  const benchmark =
+    value.benchmark === "ofgem-retail"
+      ? "Ofgem retail fallback"
+      : value.benchmark === "last-positive-mid"
+        ? "Last positive MID"
+        : "MID";
+  return `<table aria-label="SO-flagged turn-downs over 30 minutes">
+    <thead><tr><th>SO turn-downs</th><th>Energy</th><th>Value, est.</th></tr></thead>
+    <tbody>${turnDownRow("All fuels", value.mwh, value.gbpHr)}
+    ${value.windMwh === null || value.windGbpHr === null ? "" : turnDownRow("Identified wind", value.windMwh, value.windGbpHr)}</tbody></table>
+    <div class="source">Elexon BMRS BOALF <time>${time(value.from)} to ${time(value.to)} UTC</time></div>
+    <div class="source">${benchmark} <small>${price(value.benchmarkGbpMwh)} £/MWh</small>${value.benchmarkAt ? `<time>${stamp(value.benchmarkAt, s)}</time>` : ""}</div>`;
+}
 function constraints(s: Snapshot) {
   return `<section class="pulse"><div class="heading"><h2>Grid constraints</h2><button class="link" data-open="actions">View all ${icon("diagonal")}</button></div>
-    <div id="count"><p><data>${s.constraints?.length ?? "—"}</data> flagged acceptances in the last <small>30 min</small></p>${sample(s.constraints ? s.at : undefined, s)}</div>
+    <div id="turn-down">${turnDown(s)}</div><div id="count"><p><data>${s.constraints?.length ?? "—"}</data> flagged acceptances in the last <small>30 min</small></p>${sample(s.constraints ? s.at : undefined, s)}</div>
     ${actionTable(s)}</section>`;
 }
-function curve(s: Snapshot) {
+type Archive = Awaited<ReturnType<typeof history>>;
+
+const spanStamp = (iso: string) => iso.slice(0, 10) + " " + time(iso);
+function curve(s: Snapshot, range: HistoryRange, archive: Archive | null) {
+  const fallback = range === "24h" && !archive?.points.length;
+  const series: Series = fallback
+    ? today(s)
+    : {
+        start: archive ? Date.parse(archive.window_from) : Date.parse(s.at) - periods[range] * halfHour,
+        periods: periods[range],
+        points:
+          archive?.points.flatMap((row) =>
+            row.price_gbp_mwh === null
+              ? []
+              : [
+                  {
+                    start: row.start_time,
+                    gbpMwh: row.price_gbp_mwh,
+                    penceKwh: Number((row.price_gbp_mwh / 10).toFixed(3)),
+                  },
+                ],
+          ) ?? [],
+      };
+  const coverage = archive ? `${series.points.length} of ${archive.expected_periods} prices` : "Archive unavailable";
+  const first = series.points[0],
+    last = series.points.at(-1);
+  const span =
+    first && last
+      ? `<time>${spanStamp(first.start)}${first === last ? "" : " to " + spanStamp(last.start)} UTC</time>`
+      : "";
+  const rows = series.points
+    .map(
+      (p) =>
+        `<tr data-slot="${(Date.parse(p.start) - series.start) / halfHour}"><td><time datetime="${p.start}">${fallback ? time(p.start) : spanStamp(p.start).slice(5)}</time></td><td>${p.gbpMwh}</td><td>${p.penceKwh}</td></tr>`,
+    )
+    .join("");
+
   const complete = s.fuel && s.current && s.constraints && s.carbon;
   return `<section class="prices"><div class="heading"><h2>GB wholesale price</h2>
     <div class="switch"><button aria-label="Price chart" aria-pressed="true" data-view="graph">Chart</button><button aria-label="Price table" aria-pressed="false" data-view="table">Table</button></div></div>
@@ -69,13 +124,17 @@ function curve(s: Snapshot) {
         <span>Elexon BMRS</span><time>${date(s)}</time><time>${stamp(s.current?.start, s)}</time>
       </div></div>
     <div id="offline" role="status"></div>
-    <div class="graph">${chart(s)}</div>
-    <div class="table" tabindex="0"><table aria-label="Elexon BMRS wholesale settlements"><thead><tr><th>Time UTC</th><th>£/MWh</th><th>p/kWh</th></tr></thead><tbody id="settlements">${s.prices.map((p) => `<tr><td>${time(p.start)}</td><td>${p.gbpMwh}</td><td>${p.penceKwh}</td></tr>`).join("") || '<tr><td colspan="3">No prices available for today</td></tr>'}</tbody></table></div>
+    <div class="range"><nav aria-label="Price range">${Object.keys(periods)
+      .map((r) => `<a href="?range=${r}"${r === range ? ' aria-current="page"' : ""}>${r}</a>`)
+      .join("")}</nav>
+    <div id="coverage">${fallback ? "Today’s MID prices. " + (archive ? "Archive empty" : coverage) : `Elexon MID archive <small>${coverage}</small>${span}`}</div></div>
+    <div class="graph">${chart(s, false, series)}</div>
+    <div class="table" tabindex="0"><table aria-label="Elexon BMRS wholesale settlements"><thead><tr><th>Time UTC</th><th>£/MWh</th><th>p/kWh</th></tr></thead><tbody id="settlements">${rows || '<tr><td colspan="3">No prices in this range</td></tr>'}</tbody></table></div>
     <div class="cap"><button data-open="about">About the price cap ${icon("info")}</button><span>Typical bill</span><data>£2,166<small>/yr</small></data><data>+26<small>%</small></data></div>
   </section>`;
 }
 function region() {
-  return `<section class="region"><h2>Regional grid mix</h2>
+  return `<section class="region"><h2>Regional rates and grid mix</h2>
     <p>Enter the first part of your postcode.</p>
     <search><form id="lookup" aria-label="Postcode lookup"><input name="postcode" aria-label="Outward postcode" aria-describedby="local" autocomplete="off" required maxlength="8" placeholder="e.g. SW1A"><button aria-label="Look up postcode">Look up ${icon("arrow")}</button></form></search>
     <div id="local" role="status"></div></section>`;
@@ -83,7 +142,9 @@ function region() {
 function dialog(id: string, title: string, content: string) {
   return `<dialog id="${id}" aria-labelledby="${id}-title" closedby="any"><div class="heading"><h2 id="${id}-title">${title}</h2><button aria-label="Close" class="close">${icon("close")}</button></div>${content}</dialog>`;
 }
-function tools() {
+function tools(live: boolean, below: number | null | undefined, range: HistoryRange) {
+  const embedPath = range === "24h" ? "/embed" : "/embed?range=" + range;
+  const pro = below !== undefined;
   return (
     dialog(
       "share",
@@ -92,19 +153,32 @@ function tools() {
     ) +
     dialog(
       "alerts",
-      "Get price alerts",
-      `<p>Sign up for the free negative price alert. We'll email you when alerts launch.</p><form id="signup" method="post"><label>Email address<input aria-describedby="signup-status" name="email" type="email" placeholder="you@example.com" required maxlength="254" autocomplete="email" autofocus></label><button class="primary">Sign up for alerts</button><p id="signup-status" role="status"></p></form>
-    <h3>CapShock Pro</h3><p>We plan to offer custom price alerts, full CSV and JSON history and a white-label embed.</p><p>Test checkout only. No live billing or Pro access.</p><div class="buttons"><button data-plan="monthly">£7/month</button><button data-plan="yearly">£19/year Early Pass</button></div><p role="status" id="checkout"></p>`,
+      pro ? "CapShock Pro" : "Get price alerts",
+      pro
+        ? `<p>${live ? "Pro access is active." : "Test access only."} Keep this page open to see price alerts. Use Export to download the full archive.</p>
+      <form id="watch" method="post"><label>Alert below (p/kWh)<input type="number" required step="0.001" min="-10000" max="10000" name="below" value="${below ?? 0}"></label><p>Use zero for negative prices.</p>
+      <div class="buttons"><button type="submit">Save alert</button><button type="submit" value="off" formnovalidate>Turn off</button></div>
+      <p role="status">${below === null ? "Alerts are off." : "Alert set below " + below + " p/kWh."}</p></form>`
+        : `<p>Sign up for the free negative price alert. We'll email you when alerts launch.</p><form id="signup" method="post"><label>Email address<input aria-describedby="signup-status" name="email" type="email" placeholder="you@example.com" required maxlength="254" autocomplete="email" autofocus></label><button class="primary">Sign up for alerts</button><p id="signup-status" role="status"></p></form>
+    <h3>CapShock Pro</h3><p>Set a price alert on this page and download all archived settlements in CSV or JSON. Alerts run while the dashboard is open.</p>${live ? "" : "<p>Test checkout only. No live billing or Pro access.</p>"}<div class="buttons"><button data-plan="monthly">£7/month</button><button data-plan="yearly">£19/year Early Pass</button></div><p role="status" id="checkout"></p>`,
     ) +
     dialog(
       "exports",
       "Export grid data",
       `<p>Download today's settlements and the latest generation mix.</p><div class="buttons"><a class="button" href="/api/export.csv" download>${icon("download")}CSV</a><a class="button" href="/api/export.json" download>${icon("download")}JSON</a></div>
-    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live/embed" width="100%" height="920"&gt;&lt;/iframe&gt;</textarea></label><a href="/embed">Preview embed ${icon("diagonal")}</a>`,
+    ${pro ? '<h3>Full settlement archive</h3><div class="buttons"><a class="button" href="/api/pro/export.csv" download>History CSV</a><a class="button" href="/api/pro/export.json" download>History JSON</a></div>' : ""}
+    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live${embedPath}" width="100%" height="920"&gt;&lt;/iframe&gt;</textarea></label><a href="${embedPath}">Preview embed ${icon("diagonal")}</a>`,
     )
   );
 }
-export function page(s: Snapshot, embed: boolean) {
+export function page(
+  s: Snapshot,
+  embed: boolean,
+  range: HistoryRange,
+  archive: Archive | null,
+  live: boolean,
+  threshold: number | null | undefined,
+) {
   const below = s.deltaPercent !== null && s.deltaPercent < 0;
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${embed ? "GB electricity grid" : "CapShock Live, GB wholesale electricity and fuel mix"}</title>
     <meta name="description" content="Follow half-hourly GB wholesale electricity prices, the January 2027 Ofgem cap, generation and grid constraints.">
@@ -131,16 +205,17 @@ export function page(s: Snapshot, embed: boolean) {
       embed
         ? ""
         : `<header><h1 aria-label="CapShock Live">${brand}</h1>
-    <nav aria-label="Dashboard actions"><button aria-label="Export" data-open="exports">${icon("download")}<span>Export</span></button><button aria-label="Share card" data-open="share">${icon("share")}<span>Share card</span></button><button class="primary" data-open="alerts">Get alerts</button></nav></header>`
+    <nav aria-label="Dashboard actions"><button aria-label="Export" data-open="exports">${icon("download")}<span>Export</span></button><button aria-label="Share card" data-open="share">${icon("share")}<span>Share card</span></button><button class="primary" data-open="alerts">${threshold === undefined ? "Get alerts" : "Price alerts"}</button></nav></header>`
     }
+    ${!embed ? `<div id="pro-update" role="status"></div><div id="alarm" role="alert" data-below="${threshold ?? ""}" data-price="${s.price ?? ""}"></div>` : ""}
     <main class="${s.price === null ? "missing" : below ? "below" : "above"}">
     ${embed ? '<h1 class="sr">GB electricity grid</h1>' : ""}
-    ${curve(s)}<div class="generation">${mix(s)}</div>${constraints(s)}${embed ? "" : region()}</main>
+    ${curve(s, range, archive)}<div class="generation">${mix(s)}</div>${constraints(s)}${embed ? "" : region()}</main>
     <footer>${embed ? "" : `<div><a href="mailto:support@capshock.live">Need a custom live data instrument? Fixed-scope commission</a><a href="mailto:support@capshock.live">support@capshock.live</a></div>`}
       ${credits.map((c) => `<span>${c}</span>`).join(" ")}</footer>
     ${dialog("about", "What the cap means", `<p>Ofgem's average Direct Debit electricity rate for January to March 2027 is ${s.cap}p/kWh. The typical annual gas and electricity bill rises £443 from £1,723 to £2,166, up 26%. Wholesale energy accounts for about £1,216 of that bill, or 56%.</p><p>The chart compares this retail rate with Elexon's half-hourly APXMIDP wholesale price. The gap does not measure household savings. Retail prices include network costs, tax and other charges.</p><p>We count positive generation and imports. Elexon's system operator flags cover constraints across all fuels and cannot establish wind curtailment on their own.</p><p>Times show the start of each settlement period in UTC.</p><a href="${source}">Ofgem unit rates ${icon("diagonal")}</a>`)}
-    ${dialog("actions", "Constraint acceptances", `<p>Elexon BMRS flags these actions across all fuels. They include actions other than wind curtailment.</p><div class="scroll" tabindex="0">${actionTable(s, true)}</div>`)}
-    ${embed ? "" : tools()}</div></body></html>`;
+    ${dialog("actions", "Constraint acceptances", `<p>Elexon BMRS flags these actions across all fuels. Turn-downs use the drop in MW multiplied by the hours each instruction overlaps the last 30 minutes. Identified wind includes only units classified as wind. The hourly estimate doubles the half-hour energy and multiplies it by the displayed benchmark. Actual balancing payments and metered losses differ.</p><div class="scroll" tabindex="0">${actionTable(s, true)}</div>`)}
+    ${embed ? "" : tools(live, threshold, range)}</div></body></html>`;
 }
 export function card(s: Snapshot) {
   const facts = [
