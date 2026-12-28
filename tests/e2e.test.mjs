@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fc from "fast-check";
@@ -52,7 +53,7 @@ await test("settlement prices, positive supply and distinct constraint acceptanc
 });
 await test("negative wholesale is distinct from absent data", async (t) => {
   setup(t, { MID: [{ ...mid, price: -2.5 }], FUELINST: [], BOALF: null });
-  assert.match(await (await get("/")).text(), /NEGATIVE WHOLESALE/);
+  assert.match(await (await get("/")).text(), /<strong>Negative wholesale price<\/strong>/);
   const data = await (await get("/api/snapshot")).json();
   assert.equal(data.price, -0.25);
   assert.equal(data.fuel, null);
@@ -162,6 +163,7 @@ await test("social preview tags and 1200x630 PNG card on / and /embed", async (t
   setup(t);
   const origin = "https://capshock-live.matthewjohnston89.workers.dev";
   const required = [
+    'rel="icon" href="/favicon.ico"',
     'property="og:title"',
     'property="og:description"',
     'property="og:type" content="website"',
@@ -185,11 +187,41 @@ await test("social preview tags and 1200x630 PNG card on / and /embed", async (t
   assert.match(png.headers.get("cache-control"), /max-age=/);
   const bytes = new Uint8Array(await png.arrayBuffer());
   assert.ok(bytes.length > 1000);
-  assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.deepEqual(bytes.slice(0, 8), Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   assert.equal(view.getUint32(16), 1200);
   assert.equal(view.getUint32(20), 630);
   const head = await get("/og.png", {}, { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-type"), "image/png");
+});
+
+await test("price traces keep isolated settlements visible without joining gaps", async (t) => {
+  setup(t, {
+    MID: [{ ...mid, startTime: "2026-12-28T14:00:00Z" }, { ...mid, startTime: "2026-12-28T14:30:00Z" }, mid],
+  });
+  for (const path of ["/", "/embed", "/api/card.svg"]) {
+    const text = await (await get(path)).text();
+    assert.doesNotMatch(text, /linearGradient|<circle|·|1 JAN 2027 OFGEM CAP/);
+    assert.match(text, /1 Jan 2027 Ofgem cap/);
+    assert.match(text, /Elexon BMRS/);
+    assert.match(text, /NESO Carbon Intensity/);
+    assert.equal(text.match(/<rect class="sample"/g)?.length, 3);
+    const line = text.match(/<path class="trace" d="([^"]+)"/)?.[1];
+    assert.match(line, /^M420 [\d.]+L435 [\d.]+M510 [\d.]+$/);
+  }
+});
+
+await test("browser icon has readable 16 and 32 pixel entries", async () => {
+  const ico = await readFile(new URL("../public/favicon.ico", import.meta.url));
+  assert.equal(ico.readUInt32LE(0), 65536);
+  const sizes = [];
+  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+    const entry = 6 + i * 16;
+    assert.equal(ico[entry], ico[entry + 1]);
+    const bytes = ico.readUInt32LE(entry + 8);
+    assert.ok(bytes > 0 && ico.readUInt32LE(entry + 12) + bytes <= ico.length);
+    sizes.push(ico[entry]);
+  }
+  assert.ok(sizes.includes(16) && sizes.includes(32));
 });

@@ -1,4 +1,11 @@
 const select = (selector) => document.querySelector(selector);
+function measurement(value, unit) {
+  const reading = document.createElement("data");
+  const suffix = document.createElement("small");
+  suffix.textContent = unit;
+  reading.append(String(value), suffix);
+  return reading;
+}
 const statusNode = () => select("#status");
 let lastCheck = Date.now();
 let updating = false;
@@ -9,18 +16,12 @@ async function refresh() {
     const response = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(9000) });
     if (!response.ok) throw Error();
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    const next = doc.querySelector("#status");
-    if (!next) throw Error();
+    if (!doc.querySelector("#status")) throw Error();
     select("main").className = doc.querySelector("main").className;
-    for (const id of ["status", "metrics", "mix", "latest", "records", "samples", "market"]) {
-      const current = document.getElementById(id);
-      const replacement = doc.getElementById(id);
-      if (id === "market") {
-        current.querySelector(".graph").replaceChildren(...replacement.querySelector(".graph").childNodes);
-        current.querySelector("tbody").replaceChildren(...replacement.querySelector("tbody").childNodes);
-        current.querySelector(".banner").replaceWith(replacement.querySelector(".banner"));
-      } else current.replaceWith(replacement);
+    for (const id of ["quote", "mix", "carbon", "count", "latest", "records", "settlements"]) {
+      document.getElementById(id).replaceWith(doc.getElementById(id));
     }
+    select(".graph").replaceChildren(doc.querySelector(".plot"));
     select("#offline").textContent = "";
     lastCheck = Date.now();
   } catch {
@@ -67,7 +68,9 @@ select(".graph").addEventListener("pointermove", (event) => {
   const out = plot.querySelector("output");
   out.hidden = !row;
   if (row) {
-    out.textContent = row.cells[0].textContent + " · " + row.cells[2].textContent + "p";
+    const when = document.createElement("time");
+    when.textContent = row.cells[0].textContent + " UTC";
+    out.replaceChildren(when, measurement(row.cells[2].textContent, " p/kWh"));
     out.style.left = Math.max(29, Math.min(71, (slot * 100) / 48)) + "%";
   }
 });
@@ -118,19 +121,22 @@ async function showArea(submitted) {
     const data = await request("regional?postcode=" + encodeURIComponent(code), undefined, signal);
     if (signal.aborted) return;
     const title = document.createElement("strong");
-    title.textContent = code + " · " + data.name + " · " + data.forecast + " gCO₂/kWh forecast";
-    const mix = data.mix
-      .filter((m) => m.percent > 0)
-      .toSorted((a, b) => b.percent - a.percent)
-      .map((m) => m.fuel + " " + m.percent + "%")
-      .join(" · ");
-    out.replaceChildren(
-      title,
-      document.createElement("br"),
-      data.dno + " · " + data.time.slice(0, 10) + " " + data.time.slice(11, 16) + " UTC",
-      document.createElement("br"),
-      mix,
-    );
+    title.textContent = code + " " + data.name;
+    const forecast = document.createElement("span");
+    forecast.append(measurement(data.forecast, " gCO₂/kWh"), " forecast");
+    const source = document.createElement("div");
+    source.className = "source";
+    const when = document.createElement("time");
+    when.dateTime = data.time;
+    when.textContent = data.time.slice(0, 10) + " " + data.time.slice(11, 16) + " UTC";
+    source.append("NESO Carbon Intensity", when);
+    const fuels = document.createElement("ul");
+    for (const part of data.mix.filter((m) => m.percent > 0).toSorted((a, b) => b.percent - a.percent)) {
+      const item = document.createElement("li");
+      item.append(part.fuel, measurement(part.percent, "%"));
+      fuels.append(item);
+    }
+    out.replaceChildren(title, document.createTextNode(data.dno), forecast, source, fuels);
   } catch (err) {
     if (signal.aborted) return;
     out.textContent = message(err);

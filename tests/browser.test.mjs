@@ -24,7 +24,7 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     const req = route.request();
     const url = new URL(req.url());
     if (offline) return route.abort();
-    if (/^\/(?:app.js|style.css|wind.svg|fonts\/\w+.woff2)$/.test(url.pathname)) {
+    if (/^\/(?:app.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
       return route.fulfill({ path: "public" + url.pathname });
     }
     const response = await get(
@@ -46,6 +46,39 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
   await page.evaluate(() => document.fonts.ready);
   await checkAccessibility(page);
   const button = (name) => page.getByRole("button", { name, exact: true });
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const reading = page.getByRole("main").locator("data").first();
+    const type = await reading.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.fontFamily, style.fontWeight, style.fontVariantNumeric, style.fontFeatureSettings];
+    });
+    assert.match(type[0], /Paper Mono/);
+    assert.equal(type[1], "500");
+    assert.match(type[2], /tabular-nums/);
+    for (const feature of ["zero", "liga", "calt"]) assert.ok(type[3].includes('"' + feature + '" 0'));
+    const chart = page.getByRole("img", { name: /half-hourly wholesale/ });
+    assert.ok(await chart.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+    await button("Export").click();
+    const field = page.getByLabel("Live iframe");
+    const fit = await field.evaluate((el) => {
+      el.value = el.value.replace(location.origin, "https://capshock-live.matthewjohnston89.workers.dev");
+      return (
+        el.scrollWidth <= el.clientWidth &&
+        el.scrollHeight <= el.clientHeight &&
+        el.getBoundingClientRect().bottom <
+          el.closest("dialog").querySelector('a[href="/embed"]').getBoundingClientRect().top
+      );
+    });
+    assert.ok(fit, "The entire iframe must fit above Preview embed");
+    await checkAccessibility(page);
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   const alerts = button("Get alerts");
   await alerts.press("Enter");
   await checkAccessibility(page);
