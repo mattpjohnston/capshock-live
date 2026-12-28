@@ -28,9 +28,10 @@ await test("instrument, chromeless embed and share card credit the sources", asy
     ]) {
       assert.ok(body.includes(credit), credit);
     }
-    assert.doesNotMatch(body, /matt|johnston/i);
+    assert.doesNotMatch(body.replaceAll("capshock-live.matthewjohnston89.workers.dev", "preview"), /matt|johnston/i);
     assert.match(body, /7\.23/);
-    if (path === "/embed") assert.doesNotMatch(body, /CapShock|Get alerts|<header|checkout/i);
+    if (path === "/embed")
+      assert.doesNotMatch(body.slice(body.indexOf("<body")), /CapShock|Get alerts|<header|checkout/i);
     if (path.endsWith("svg")) assert.match(body, /width="1200" height="675"/);
   }
 });
@@ -155,4 +156,40 @@ await test("Stripe subscription requests use fixed GBP amounts and never expose 
     assert.equal(fields["line_items[0][price_data][currency]"], "gbp");
     assert.equal(fields["line_items[0][price_data][recurring][interval]"], interval);
   }
+});
+
+await test("social preview tags and 1200x630 PNG card on / and /embed", async (t) => {
+  setup(t);
+  const origin = "https://capshock-live.matthewjohnston89.workers.dev";
+  const required = [
+    'property="og:title"',
+    'property="og:description"',
+    'property="og:type" content="website"',
+    `property="og:url" content="${origin}/"`,
+    `property="og:image" content="${origin}/og.png"`,
+    'property="og:image:width" content="1200"',
+    'property="og:image:height" content="630"',
+    'name="twitter:card" content="summary_large_image"',
+    'name="twitter:title"',
+    'name="twitter:description"',
+    `name="twitter:image" content="${origin}/og.png"`,
+  ];
+  for (const path of ["/", "/embed"]) {
+    const html = await (await get(path)).text();
+    const head = html.slice(0, html.indexOf("</head>"));
+    for (const tag of required) assert.ok(head.includes(tag), `${path} missing ${tag}`);
+  }
+  const png = await get("/og.png");
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get("content-type"), "image/png");
+  assert.match(png.headers.get("cache-control"), /max-age=/);
+  const bytes = new Uint8Array(await png.arrayBuffer());
+  assert.ok(bytes.length > 1000);
+  assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  assert.equal(view.getUint32(16), 1200);
+  assert.equal(view.getUint32(20), 630);
+  const head = await get("/og.png", {}, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
 });

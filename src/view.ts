@@ -95,7 +95,7 @@ function tools() {
       "exports",
       "Export grid data",
       `<p>Download today's settlements and the latest generation mix.</p><div class="buttons"><a class="button" href="/api/export.csv" download>${icon("download")}CSV</a><a class="button" href="/api/export.json" download>${icon("download")}JSON</a></div>
-    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="3">&lt;iframe title="GB electricity grid" src="https://capshock.live/embed" width="100%" height="920"&gt;&lt;/iframe&gt;</textarea></label><a href="/embed">Preview embed ${icon("diagonal")}</a>`,
+    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="5" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live/embed" width="100%" height="920"&gt;&lt;/iframe&gt;</textarea></label><a href="/embed">Preview embed ${icon("diagonal")}</a>`,
     )
   );
 }
@@ -104,6 +104,20 @@ export function page(s: Snapshot, embed: boolean) {
   const below = s.deltaPercent !== null && s.deltaPercent < 0;
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${embed ? "GB electricity grid" : "CapShock Live | GB wholesale electricity and fuel mix"}</title>
     <meta name="description" content="Follow half-hourly GB wholesale electricity prices, the January 2027 Ofgem cap, generation and grid constraints.">
+    <meta property="og:title" content="CapShock Live | GB wholesale electricity and the 1 Jan 2027 Ofgem cap">
+    <meta property="og:description" content="The 1 Jan 2027 Ofgem price cap rises 26%, from £1,723 to £2,166 a year for a typical household. Follow live GB wholesale electricity prices, generation and grid constraints.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://capshock-live.matthewjohnston89.workers.dev/">
+    <meta property="og:image" content="https://capshock-live.matthewjohnston89.workers.dev/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:alt" content="CapShock Live: 1 Jan 2027 Ofgem price cap up 26%, typical annual bill £1,723 to £2,166">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="CapShock Live | GB wholesale electricity and the 1 Jan 2027 Ofgem cap">
+    <meta name="twitter:description" content="The 1 Jan 2027 Ofgem price cap rises 26%, from £1,723 to £2,166 a year for a typical household. Follow live GB wholesale electricity prices, generation and grid constraints.">
+    <meta name="twitter:image" content="https://capshock-live.matthewjohnston89.workers.dev/og.png">
+    <meta name="twitter:image:alt" content="CapShock Live: 1 Jan 2027 Ofgem price cap up 26%, typical annual bill £1,723 to £2,166">
     <link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
   <body class="${embed ? "embed" : ""}"><div class="wrap">
     ${

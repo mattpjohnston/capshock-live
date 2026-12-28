@@ -1,4 +1,5 @@
 import { csv, lookup, object, snapshot } from "./data.ts";
+import { ogPng } from "./og.ts";
 import { card, page } from "./view.ts";
 
 const error = (message: string, status: number) => Response.json({ error: message }, { status });
@@ -49,7 +50,8 @@ async function submit(req: Request, env: Env, path: string) {
   const plan = body["plan"];
   if (plan !== "monthly" && plan !== "yearly") return error("Choose monthly or yearly.", 400);
   const key = env.STRIPE_TEST_SECRET_KEY;
-  if (!key || (!key.startsWith("sk_test_") && !key.startsWith("rk_test_"))) return error("Stripe test checkout isn't configured. No payment was taken.", 503);
+  if (!key || (!key.startsWith("sk_test_") && !key.startsWith("rk_test_")))
+    return error("Stripe test checkout isn't configured. No payment was taken.", 503);
   const yearly = plan === "yearly";
   const suffix = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => String.fromCharCode(97 + (n % 26))).join(
     "",
@@ -104,6 +106,17 @@ export default {
       if (code.startsWith("BT")) return error("NESO covers Great Britain. Northern Ireland uses a separate grid.", 404);
       const area = await lookup(code);
       return area ? Response.json(area) : error("No regional data available. Check the postcode or try later.", 503);
+    }
+    if (path === "/og.png") {
+      const png = ogPng();
+      return new Response(req.method === "HEAD" ? null : png, {
+        headers: {
+          "Content-Type": "image/png",
+          "Content-Length": String(png.byteLength),
+          "Cache-Control": "public, max-age=86400",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
     }
     if (!["/", "/embed", "/api/snapshot", "/api/export.json", "/api/export.csv", "/api/card.svg"].includes(path))
       return error("Not found.", 404);
