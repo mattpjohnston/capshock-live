@@ -1,3 +1,4 @@
+import { heldEnergy, instructions, notifications } from "./curtailment.ts";
 import { halfHour, iso, minute, periodStart, storeSettlements, type SettlementInput } from "./archive.ts";
 
 // GB average Direct Debit electricity unit rate, Ofgem, Jan to Mar 2027.
@@ -7,7 +8,6 @@ export const source =
 const elexon = "https://data.elexon.co.uk/bmrs/api/v1/";
 const neso = "https://api.carbonintensity.org.uk/";
 const day = 24 * 60 * minute;
-const gridLookback = 2 * 60 * minute;
 const gbDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/London",
   year: "numeric",
@@ -125,17 +125,10 @@ function generation(value: unknown, now: number) {
   return { time, total, mix: Object.entries(totals).map(([name, mw]) => ({ name, mw, percent: (100 * mw) / total })) };
 }
 
-function acceptances(value: unknown, now: number) {
-  if (!Array.isArray(value)) return null;
+function acceptances(accepted: NonNullable<ReturnType<typeof instructions>>, now: number) {
   const actions = new Map<string, { unit: string; number: number; time: string }>();
-  for (const row of value) {
-    if (!object(row) || typeof row["soFlag"] !== "boolean") return null;
-    if (!row["soFlag"]) continue;
-    const unit = row["bmUnit"],
-      number = row["acceptanceNumber"],
-      time = row["acceptanceTime"];
-    if (typeof unit !== "string" || !numeric(number) || typeof time !== "string") return null;
-    if (recent(time, now, 30)) actions.set(unit + "-" + number, { unit, number, time });
+  for (const { flagged, unit, at, number, from, to } of accepted) {
+    if (flagged && from < now && to > now - halfHour) actions.set(unit + "-" + number, { unit, number, time: iso(at) });
   }
   return [...actions.values()].toSorted((a, b) => Date.parse(b.time) - Date.parse(a.time));
 }
@@ -145,7 +138,13 @@ function carbonReading(value: unknown, now: number) {
     time = entry?.["from"],
     reading = entry?.["intensity"];
   const actual = object(reading) && reading["actual"];
-  return recent(time, now, 90) && numeric(actual) ? { time, actual } : null;
+  if (!recent(time, now, 90) || !numeric(actual)) return null;
+  const end = entry?.["to"];
+  const periodEnd = Date.parse(time) + halfHour;
+  const to = typeof end === "string" && Date.parse(end) === periodEnd ? iso(periodEnd) : null;
+  const index = object(reading) && reading["index"];
+  const rating = typeof index === "string" && /^(very low|low|moderate|high|very high)$/.test(index) ? index : null;
+  return { time, to, actual, index: rating };
 }
 
 function region(
@@ -189,95 +188,112 @@ export async function lookup(postcode: string) {
 function readGrid(now: number) {
   const stream = (name: string, from: number) =>
     read(elexon + "datasets/" + name + "/stream?from=" + iso(from) + "&to=" + iso(now) + "&format=json");
-  return Promise.all([
-    stream("MID", periodStart(now) - day),
-    read(elexon + "datasets/FUELINST/stream?format=json"),
-    stream("BOALF", periodStart(now) - gridLookback),
+  return Promise.all([stream("MID", periodStart(now) - day), read(elexon + "datasets/FUELINST/stream?format=json")]);
+}
+
+function settlementPeriod(start: number) {
+  const date = gbDate.format(start);
+  // British local midnight can be the previous UTC day. Count elapsed half hours across DST.
+  const midnight = Date.parse(date + "T00:00:00Z");
+  const first = gbDate.format(midnight - 60 * minute) === date ? midnight - 60 * minute : midnight;
+  return { date, number: (start - first) / halfHour + 1 };
+}
+
+async function curtailment(now: number, withArchive: boolean, withReference: boolean) {
+  const end = periodStart(now);
+  const from = withArchive ? end - 2 * halfHour : periodStart(now - halfHour);
+  const to = withReference && now > end ? end + halfHour : end;
+  const starts = Array.from({ length: (to - from) / halfHour }, (_, i) => from + i * halfHour);
+  const periods = await Promise.all(
+    starts.map(async (start) => {
+      const { date, number } = settlementPeriod(start);
+      const query = new URLSearchParams({ settlementDate: date, settlementPeriod: String(number) });
+      // The BOALF stream filters segment starts. The settlement view also returns earlier segments that overlap.
+      const value = await read(elexon + "balancing/acceptances/all?" + query.toString(), {
+        cacheEverything: true,
+        cacheTtl: 30,
+      });
+      const payload = object(value) && value["data"];
+      const raw = Array.isArray(payload) && payload.every(object) ? payload : null;
+      return { start, query, raw, accepted: raw ? instructions(raw, now) : null };
+    }),
+  );
+  const live = periods.filter(({ start }) => start + halfHour > now - halfHour);
+  const liveAccepted = live.every(({ accepted }) => accepted)
+    ? instructions(
+        live.flatMap(({ raw }) => raw ?? []),
+        now,
+      )
+    : null;
+  const [reference, ...planned] = await Promise.all([
+    withReference && liveAccepted?.some((item) => item.flagged && item.from < now && item.to > now - halfHour)
+      ? read(elexon + "reference/bmunits/all", { cacheEverything: true, cacheTtl: 3600 })
+      : [],
+    ...periods.map(async ({ start, query, accepted }) => {
+      const units = new Set(
+        accepted
+          ?.filter((item) => item.flagged && item.from < Math.min(start + halfHour, now) && item.to > start)
+          .map(({ unit }) => unit),
+      );
+      if (!units.size) return { start, accepted, plans: [] };
+      query.set("dataset", "PN");
+      // Keep the request bounded even when hundreds of units have instructions.
+      if (units.size <= 40) for (const unit of [...units].toSorted()) query.append("bmUnit", unit);
+      const response = await read(elexon + "balancing/physical/all?" + query.toString(), {
+        cacheEverything: true,
+        cacheTtl: 60,
+      });
+      const plans = object(response) ? rows(response["data"]).filter((row) => units.has(String(row["bmUnit"]))) : [];
+      return { start, accepted, plans };
+    }),
   ]);
-}
-
-type Ramp = { id: string; unit: string; from: number; to: number; drop: number };
-function ramps(value: unknown, now: number) {
-  if (!Array.isArray(value)) return null;
-  const segments = new Map<string, Ramp>();
-  for (const row of value) {
-    if (!object(row) || typeof row["soFlag"] !== "boolean") return null;
-    if (!row["soFlag"]) continue;
-    const unit = row["bmUnit"];
-    const number = row["acceptanceNumber"];
-    const time = row["acceptanceTime"];
-    const from = row["timeFrom"];
-    const to = row["timeTo"];
-    const a = row["levelFrom"];
-    const b = row["levelTo"];
-    if (
-      typeof unit !== "string" ||
-      !numeric(number) ||
-      typeof time !== "string" ||
-      !Number.isFinite(Date.parse(time)) ||
-      typeof from !== "string" ||
-      typeof to !== "string" ||
-      !numeric(a) ||
-      !numeric(b)
-    )
-      return null;
-    if (Date.parse(time) > now) continue;
-    const start = Date.parse(from);
-    const end = Date.parse(to);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
-    if (end === start) continue;
-    const id = unit + ":" + number + ":" + time;
-    const key = id + ":" + start + ":" + end;
-    const prior = segments.get(key);
-    const drop = Math.max(0, a - b);
-    // Repeated copies of one ramp agree. A conflicting record cannot support an estimate.
-    if (prior && prior.drop !== drop) return null;
-    segments.set(key, { id, unit, from: start, to: end, drop });
-  }
-  return [...segments.values()].filter((item) => item.drop > 0);
-}
-
-function downEnergy(segments: Ramp[], from: number, to: number, wind?: Set<string>) {
-  const ids = new Set<string>();
-  let mwh = 0;
-  for (const r of segments) {
-    const duration = Math.min(r.to, to) - Math.max(r.from, from);
-    if (duration <= 0 || (wind && !wind.has(r.unit))) continue;
-    // BOALF is an acceptance profile. MW drop times hours is a proxy, not metered lost energy.
-    mwh += (r.drop * duration) / (60 * minute);
-    ids.add(r.id);
-  }
-  return { mwh, acceptances: ids.size };
-}
-
-async function turnDown(segments: Ramp[] | null, prices: ReturnType<typeof market>, now: number) {
-  if (!segments) return null;
-  const from = now - halfHour;
-  const active = segments.filter((r) => r.from < now && r.to > from);
-  const totals = downEnergy(active, from, now);
-  const reference = active.length
-    ? await read(elexon + "reference/bmunits/all", { cacheEverything: true, cacheTtl: 3600 })
-    : [];
-  const fuels = new Map<string, string>();
+  const units = new Map<string, { name: string | null; fuel: string | null }>();
   for (const row of rows(reference)) {
     const unit = row["elexonBmUnit"];
     const fuel = row["fuelType"];
-    if (typeof unit === "string" && typeof fuel === "string") fuels.set(unit, fuel);
+    const name = row["bmUnitName"];
+    if (typeof unit === "string")
+      units.set(unit, {
+        name:
+          typeof name === "string" && name.trim() && name !== unit
+            ? name
+                .replace(/\bOWF\s*(\d+)/i, "offshore wind farm, unit $1")
+                .replace(/\bWF\s*(\d+)/i, "wind farm, unit $1")
+                .replace(/\bWindfarm\b/gi, "wind farm")
+                .replace(/\bBMU[- ]?(\d+)\b/g, "unit $1")
+            : null,
+        fuel: typeof fuel === "string" && fuel.trim() ? fuel : null,
+      });
   }
-  const wind = new Set(active.filter(({ unit }) => fuels.get(unit) === "WIND").map(({ unit }) => unit));
-  const complete = active.every(({ unit }) => fuels.has(unit));
-  const last = prices.at(-1);
-  const latestPositive = last && last.gbpMwh > 0 && recent(last.start, now, 90) ? last : null;
-  const benchmark = latestPositive ?? prices.findLast((p) => p.gbpMwh > 0);
-  const benchmarkGbpMwh = benchmark?.gbpMwh ?? cap * 10;
-  const windMwh = complete || wind.size > 0 ? downEnergy(active, from, now, wind).mwh : null;
+  return {
+    archived: new Map(planned.map(({ start, accepted, plans }) => [start, { accepted, plans }])),
+    live: liveAccepted
+      ? {
+          accepted: liveAccepted,
+          planned: notifications(
+            planned.flatMap(({ start, plans }) => (start + halfHour > now - halfHour ? plans : [])),
+          ),
+          units,
+        }
+      : null,
+    constraints: liveAccepted ? acceptances(liveAccepted, now) : null,
+  };
+}
+
+function turnDown(
+  grid: Awaited<ReturnType<typeof curtailment>>["live"],
+  benchmark: ReturnType<typeof market>[number] | null,
+  now: number,
+) {
+  if (!grid) return null;
+  const from = now - halfHour;
+  const totals = heldEnergy(grid.accepted, grid.planned, grid.units, from, now);
   return {
     ...totals,
-    windMwh,
-    windGbpHr: windMwh === null ? null : windMwh * 2 * benchmarkGbpMwh,
-    gbpHr: totals.mwh * 2 * benchmarkGbpMwh,
-    benchmarkGbpMwh,
-    benchmark: latestPositive ? "latest-mid" : benchmark ? "last-positive-mid" : "ofgem-retail",
+    sampleAt: totals.sampleAt ? iso(totals.sampleAt) : null,
+    gbp: totals.mwh === null || !benchmark ? null : totals.mwh * benchmark.gbpMwh,
+    windGbp: totals.windMwh === null || !benchmark ? null : totals.windMwh * benchmark.gbpMwh,
+    benchmarkGbpMwh: benchmark?.gbpMwh ?? null,
     benchmarkAt: benchmark?.start ?? null,
     from: iso(from),
     to: iso(now),
@@ -287,7 +303,7 @@ async function turnDown(segments: Ramp[] | null, prices: ReturnType<typeof marke
 type ParsedGrid = {
   prices: ReturnType<typeof market>;
   fuel: unknown;
-  segments: Ramp[] | null;
+  curtailment: Awaited<ReturnType<typeof curtailment>>;
 };
 function recordedPeriods(grid: ParsedGrid, demand: unknown, now: number) {
   const records = new Map<number, SettlementInput>();
@@ -396,11 +412,11 @@ function recordedPeriods(grid: ParsedGrid, demand: unknown, now: number) {
   }
 
   const end = periodStart(now);
-  // The stream filters by segment start. Leave a buffer before the first archived half-hour
-  // to include ramps which started earlier and overlap it.
   for (const [start, record] of records) {
-    if (!grid.segments || start < end - 2 * halfHour || start >= end) continue;
-    const down = downEnergy(grid.segments, start, start + halfHour);
+    const period = grid.curtailment.archived.get(start);
+    if (!period?.accepted || start >= end) continue;
+    const down = heldEnergy(period.accepted, notifications(period.plans), new Map(), start, start + halfHour);
+    if (down.partial) continue;
     record.curtailment_mwh = down.mwh;
     record.curtailment_acceptances = down.acceptances;
   }
@@ -420,22 +436,22 @@ async function archiveGrid(db: D1Database, grid: ParsedGrid, now: number) {
 }
 
 export async function collectArchive(db: D1Database, now: number) {
-  const [mid, fuel, actions] = await readGrid(now);
-  await archiveGrid(db, { prices: market(mid, now), fuel, segments: ramps(actions, now) }, now);
+  const [[mid, fuel], plan] = await Promise.all([readGrid(now), curtailment(now, true, false)]);
+  await archiveGrid(db, { prices: market(mid, now), fuel, curtailment: plan }, now);
 }
 
 async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
   const midnight = Date.parse(iso(now).slice(0, 10) + "T00:00:00Z");
-  const [[mid, fuel, actions], carbon, areas] = await Promise.all([
+  const [[mid, fuel], carbon, areas, plan] = await Promise.all([
     readGrid(now),
     read(neso + "intensity"),
     read(neso + "regional"),
+    curtailment(now, Boolean(ctx && db), true),
   ]);
   const settlements = market(mid, now);
-  const segments = ramps(actions, now);
   if (ctx && db) {
     ctx.waitUntil(
-      archiveGrid(db, { prices: settlements, fuel, segments }, now).catch(() => {
+      archiveGrid(db, { prices: settlements, fuel, curtailment: plan }, now).catch(() => {
         console.warn("Settlement archive update failed.");
       }),
     );
@@ -458,8 +474,8 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
     deltaPercent: price === null ? null : (100 * (price - cap)) / cap,
     prices: settlements.filter((p) => Date.parse(p.start) >= midnight),
     fuel: generation(fuel, now),
-    constraints: acceptances(actions, now),
-    turnDown: await turnDown(segments, settlements, now),
+    constraints: plan.constraints,
+    turnDown: turnDown(plan.live, current, now),
     carbon: carbonReading(carbon, now),
     regions,
   };
@@ -469,7 +485,7 @@ export type Snapshot = Awaited<ReturnType<typeof collect>>;
 export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Database): Promise<Snapshot> {
   const now = Date.now();
   const cache = typeof caches === "undefined" ? null : caches.default;
-  const key = origin + "/api/snapshot?wave=1&minute=" + Math.floor(now / minute);
+  const key = origin + "/api/snapshot?wave=2&minute=" + Math.floor(now / minute);
   const hit = await cache?.match(key).catch(() => undefined);
   if (hit) return hit.json<Snapshot>();
   const result = await collect(now, ctx, db);
@@ -488,10 +504,48 @@ export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Da
 }
 
 export function csv(s: Snapshot) {
-  const byTime = s.prices.map((p) => ["MID", p.start, p.period, p.gbpMwh, p.penceKwh, "", ""]);
-  const fuel = s.fuel?.mix.map((m) => ["FUELINST", s.fuel?.time, "", "", "", m.name, m.mw]) ?? [];
+  const byTime = s.prices.map((p) => ["MID", p.start, p.period, p.gbpMwh, p.penceKwh, "", "", "", "", "", "", ""]);
+  const fuel = s.fuel?.mix.map((m) => ["FUELINST", s.fuel?.time, "", "", "", m.name, m.mw, "", "", "", "", ""]) ?? [];
+  const value = s.turnDown;
+  const estimates = value
+    ? [
+        ["All fuels", value.mwh, value.gbp, value.partial],
+        ["Identified wind", value.windMwh, value.windGbp, value.windPartial],
+      ].map(([name, mwh, gbp, partial]) => [
+        "BOALF/PN",
+        value.from,
+        "",
+        value.benchmarkGbpMwh,
+        "",
+        name,
+        "",
+        value.to,
+        mwh,
+        gbp,
+        value.benchmarkAt,
+        partial,
+      ])
+    : [];
   return (
-    [["dataset", "time_utc", "settlement_period", "gbp_mwh", "p_kwh", "source", "mw"], ...byTime, ...fuel]
+    [
+      [
+        "dataset",
+        "time_utc",
+        "settlement_period",
+        "gbp_mwh",
+        "p_kwh",
+        "source",
+        "mw",
+        "to_utc",
+        "curtailment_mwh",
+        "curtailment_gbp",
+        "benchmark_time_utc",
+        "partial",
+      ],
+      ...byTime,
+      ...fuel,
+      ...estimates,
+    ]
       .map((row) => row.join(","))
       .join("\r\n") + "\r\n"
   );

@@ -1,3 +1,4 @@
+import { postcodePattern, emailPattern } from "./inputs.ts";
 import { collectArchive, csv, object, snapshot } from "./data.ts";
 import { ogPng } from "./og.ts";
 import { card, page } from "./view.ts";
@@ -24,8 +25,7 @@ async function submit(req: Request, env: Env, path: string) {
   if (path === "/api/alerts") {
     const value = body["email"];
     const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-    if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email))
-      return error("Enter a valid email address.", 400);
+    if (!emailPattern.test(email)) return error("Enter a valid email address.", 400);
     try {
       const result = await env.ALERTS.prepare(
         "INSERT INTO alert_signups (email) VALUES (?) ON CONFLICT(email) DO NOTHING",
@@ -59,9 +59,8 @@ export default {
       return exportArchive(req, env, path.endsWith(".json"));
     if (path === "/health") return Response.json({ ok: true, service: "capshock-live" });
     if (path === "/api/regional") {
-      const code = url.searchParams.get("postcode")?.trim().toUpperCase() ?? "";
-      if (!/^[A-Z]{1,2}\d[\dA-Z]?$/.test(code))
-        return error("Enter just the first part of a postcode, such as EH1.", 400);
+      const code = postcodePattern.exec(url.searchParams.get("postcode")?.trim() ?? "")?.[1]?.toUpperCase();
+      if (!code) return error("Enter a postcode such as SW1A or SW1A 1AA.", 400);
       if (code.startsWith("BT")) return error("NESO covers Great Britain. Northern Ireland uses a separate grid.", 404);
       const area = await regional(code);
       return area ? Response.json(area) : error("No regional data available. Check the postcode or try later.", 503);

@@ -5,13 +5,6 @@ export const time = (value: string) => value.slice(11, 16);
 export function price(value: number | null) {
   return value === null ? "—" : value.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-export function comparison(s: Snapshot) {
-  if (s.price === null || s.deltaPercent === null) return "Current price unavailable";
-  if (s.price < 0) return "Negative wholesale price";
-  if (s.deltaPercent === 0) return "At the cap";
-  return Math.abs(s.deltaPercent).toFixed(1) + "% " + (s.deltaPercent < 0 ? "below" : "above") + " the cap";
-}
-
 const green = "#43e6ac",
   highPrice = "#ffc263",
   red = "#ff7575";
@@ -37,7 +30,13 @@ export function chart(s: Snapshot, share = false, { points, start: windowStart, 
         : i === divisions && at.getUTCHours() === 0 && at.getUTCMinutes() === 0
           ? "24:00"
           : time(at.toISOString());
-    return { x: (720 * i) / divisions, label, minor: (i % 2 === 1 && i !== divisions) || (divisions === 7 && i === 6) };
+    return {
+      x: (720 * i) / divisions,
+      label,
+      date: i === 0 && periods === counts["24h"] ? dayFormat.format(at) : "",
+      edge: i === 0 ? "first" : i === divisions ? "last" : "",
+      minor: (i % 2 === 1 && i !== divisions) || (divisions === 7 && i === 6),
+    };
   });
   const values = points.map((p) => p.penceKwh);
   const low = Math.min(0, ...values),
@@ -72,13 +71,18 @@ export function chart(s: Snapshot, share = false, { points, start: windowStart, 
     .map((p) => {
       const current = p.start === s.current?.start;
       const size = current ? 9 : periods === counts["24h"] ? 4 : 2;
-      return `<rect class="sample" x="${p.x / 7.2}%" y="${p.y / 2.88}%" width="${size}" height="${size}" transform="translate(${-size / 2} ${-size / 2})" fill="${p.penceKwh < cap ? green : highPrice}"/>`;
+      return `<rect class="sample"${share ? "" : ` data-slot="${(Date.parse(p.start) - windowStart) / halfHour}"`} x="${p.x / 7.2}%" y="${p.y / 2.88}%" width="${size}" height="${size}" transform="translate(${-size / 2} ${-size / 2})" fill="${p.penceKwh < cap ? green : highPrice}"/>`;
     })
     .join("");
-  const grid = ticks.map((n) => `M0 ${y(n)}H720`).join("") + axis.map(({ x }) => `M${x} 32V288`).join("");
-  const svg = `<svg aria-hidden="true" ${share ? 'x="80" y="224" width="1040" height="240"' : 'width="100%" height="100%"'} overflow="visible">
+  const grid =
+    ticks.map((n) => `M0 ${y(n)}H720`).join("") +
+    axis.map(({ x }) => (split ? `M${x} 32V48M${x} 72V288` : `M${x} 36V288`)).join("");
+  const description = `GB half-hourly wholesale prices in pence per kilowatt hour, UTC. ${split ? "The scale breaks below the cap. " : ""}Use the table for exact prices.`;
+  const svg = `<svg ${share ? 'aria-hidden="true" x="80" y="224" width="1040" height="240"' : `role="img" aria-label="${description}" width="100%" height="100%"`} overflow="visible">
+    ${share ? "" : `<title>${description}</title>`}
     <svg viewBox="0 0 720 288" preserveAspectRatio="none" overflow="visible" fill="none">
       <path d="${grid}" stroke="#2b2e31" vector-effect="non-scaling-stroke"/>
+      ${low < 0 ? `<path class="zero-line" d="M0 ${y(0)}H720" stroke="#959b9f" vector-effect="non-scaling-stroke"/>` : ""}
       ${split ? '<path d="M-4 56l8 -5m-8 11l8 -5M716 56l8 -5m-8 11l8 -5" stroke="#a8adb2" vector-effect="non-scaling-stroke"/>' : ""}
       <path d="M0 ${y(cap)}H720" stroke="${red}" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>
       ${last && last.start === s.current?.start ? `<path d="M${last.x} ${last.y}V288" stroke="#81868c" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>` : ""}
@@ -102,12 +106,14 @@ export function chart(s: Snapshot, share = false, { points, start: windowStart, 
     ticks.map((n) => `<span class="ytick" style="top:${y(n) / 2.88}%">${n}</span>`).join("") +
     axis
       .map(
-        ({ x, label, minor }) => `<span class="xtick${minor ? " minor" : ""}" style="left:${x / 7.2}%">${label}</span>`,
+        ({ x, label, date, edge, minor }) =>
+          `<span class="xtick ${edge}${minor ? " minor" : ""}" style="left:${x / 7.2}%">${label}${date ? `<span>${date}</span>` : ""}</span>`,
       )
       .join("");
-  return `<div class="plot" data-periods="${periods}" role="img" aria-label="GB half-hourly wholesale prices in pence per kilowatt hour, UTC. ${split ? "The scale breaks below the cap." : ""} Use the table for exact prices.">
+  return `<div class="plot" role="group" data-periods="${periods}"${points.length ? ' tabindex="0" aria-label="Inspect recorded wholesale prices. Use left and right arrow keys."' : ""}>
     ${svg}${labels}
     <div class="reference" style="top:${y(cap) / 2.88}%"><span>1 Jan 2027 Ofgem cap</span><span>${cap} p/kWh</span></div>
     ${!points.length ? '<span class="empty">No prices in this range</span>' : ""}
+    <div class="crosshair" aria-hidden="true" style="top:${split ? 25 : 12.5}%" hidden></div>
     <output hidden></output></div>`;
 }

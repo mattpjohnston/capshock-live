@@ -89,5 +89,6 @@ await test("an area-level match is marked as estimated and unrecognised areas st
   assert.equal(area.cap.estimated, true);
   assert.equal((await regional("BT1")).status, 404);
   assert.equal((await regional("ZZ9")).status, 503);
-  assert.equal((await regional("EH1 1AA")).status, 400);
+  assert.equal((await (await regional("EH1 1AA")).json()).cap.dnoId, 18);
+  assert.equal((await regional("EH1 1A")).status, 400);
 });

@@ -90,7 +90,7 @@ components:
 
 ## Overview
 
-CapShock Live shows the gap between the latest GB electricity settlement and the January Ofgem electricity rate. The price and its daily trace lead the page. The annual household bill gives context and stays off the price axis.
+CapShock Live compares GB wholesale electricity prices with the January Ofgem retail rate. The retail rate includes network and other costs. The price and its daily trace lead the page. The annual household bill gives context and stays off the price axis.
 
 ## Colors
 
@@ -102,9 +102,9 @@ Use Instrument Sans for controls and prose. Set readings in Paper Mono with tabu
 
 ## Layout
 
-Use the Carbon spacing scale for both internal gaps and margins. Follow the Ant Design grid for aligned regions. Give the price and chart the wider column. Align the fuel mix and carbon readings in the narrower column. On phones keep the comparison and full chart together before the postcode lookup.
+Use the Carbon spacing scale for both internal gaps and margins. Follow the Ant Design grid for aligned regions. Give the price and chart the wider column. Place postcode lookup above the fuel mix and carbon readings in the narrower column. On phones keep the comparison and full chart together before the postcode lookup.
 
-Group the source and sample time with each reading. Use space between metadata fields. Keep the last snapshot on screen if a refresh fails and mark it stale.
+Group the source and sample time with each reading. Give each block one source and age. Show periods for averages and keep exact UTC times available. Keep the last snapshot on screen if a refresh fails and mark it stale.
 
 ## Shapes
 
@@ -112,6 +112,6 @@ Use a hairline only where spacing leaves adjacent regions ambiguous. Reserve rou
 
 ## Components
 
-Use Get alerts as the only filled primary action on the dashboard. Keep Export and Share card quiet. Let the iframe snippet wrap in full above its preview link.
+Use Join alert waitlist as the only filled primary action on the dashboard. Keep Export and Share card quiet. Let the iframe snippet wrap in full above its preview link.
 
 Connect consecutive half hours with straight segments. Mark every observation with a square, including isolated observations. Leave missing periods blank. Mark a scale break on both axes when the cap sits above the plotted range.

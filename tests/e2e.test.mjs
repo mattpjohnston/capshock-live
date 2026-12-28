@@ -31,8 +31,21 @@ await test("instrument, chromeless embed and share card credit the sources", asy
     }
     assert.doesNotMatch(body.replaceAll("capshock-live.matthewjohnston89.workers.dev", "preview"), /matt|johnston/i);
     assert.match(body, /7\.23/);
+    assert.doesNotMatch(body, /% (below|above) the cap|£\/hr|flagged acceptances/);
+    if (path === "/") {
+      assert.match(body, /31.65p–34.44p<small>\/kWh/);
+      assert.match(body, /42.88p–67.59p<small>\/day/);
+      assert.match(body, /title="17:00 UTC" data-age>45 min ago/);
+      assert.match(body, /17:00–17:30 UTC/);
+      assert.match(body, /class="band">Low</);
+      assert.match(body, /includes network and other costs/);
+      assert.doesNotMatch(body.split("<dialog")[0], /T_FOYE|#123/);
+    }
     if (path === "/embed")
-      assert.doesNotMatch(body.slice(body.indexOf("<body")), /CapShock|Get alerts|<header|checkout/i);
+      assert.doesNotMatch(
+        body.slice(body.indexOf("<body")),
+        /CapShock|Get alerts|Join alert waitlist|<header|checkout/i,
+      );
     if (path.endsWith("svg")) assert.match(body, /width="1200" height="675"/);
   }
 });
@@ -74,7 +87,22 @@ await test("regional validation, GB coverage and zero intensity forecast", async
   assert.equal(region.name, "South Scotland");
   assert.equal(region.forecast, 0);
   assert.equal((await get("/api/regional?postcode=BT1")).status, 404);
-  assert.equal((await get("/api/regional?postcode=EH1%202AB")).status, 400);
+  for (const [code, id] of [
+    ["EH1 2AB", 18],
+    ["eh11yz", 18],
+    ["SW1A 1AA", 12],
+    ["sw1a1aa", 12],
+    ["M11AE", 16],
+  ]) {
+    const response = await get("/api/regional?postcode=" + encodeURIComponent(code));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).cap.dnoId, id);
+  }
+  const ni = await get("/api/regional?postcode=BT1%205GS");
+  assert.equal(ni.status, 404);
+  assert.match((await ni.json()).error, /Northern Ireland/);
+  for (const code of ["", "ZZZZ99", "90210", "<i>EH1</i>", "EH1 22AB", "SW1A 1AA junk"])
+    assert.equal((await get("/api/regional?postcode=" + encodeURIComponent(code))).status, 400);
 });
 await test("validate writes and fail closed without test checkout or storage", async () => {
   assert.equal((await post("checkout", { plan: "free" })).status, 400);
@@ -83,7 +111,15 @@ await test("validate writes and fail closed without test checkout or storage", a
     assert.equal(response.status, 503);
     assert.match((await response.json()).error, /test/i);
   }
-  assert.equal((await post("alerts", { email: "invalid" })).status, 400);
+  for (const email of [
+    "invalid",
+    "a".repeat(190) + "@example.com",
+    "x".repeat(65) + "@example.org",
+    "x".repeat(64) + "@" + ("b".repeat(62) + ".").repeat(3) + "c",
+  ]) {
+    assert.equal((await post("alerts", { email })).status, 400);
+  }
+  assert.equal((await post("alerts", { email: "a".repeat(64) + "@example.org" })).status, 503);
   assert.equal((await post("alerts", { email: "reader@example.org" })).status, 503);
   assert.equal((await get("/api/checkout")).status, 405);
 });

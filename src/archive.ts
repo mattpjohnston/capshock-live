@@ -5,7 +5,7 @@ export const periodStart = (ms: number) => Math.floor(ms / halfHour) * halfHour;
 
 export const periods = { "24h": 48, "7d": 336, "30d": 1440 };
 export type HistoryRange = keyof typeof periods;
-const archiveSource = "Elexon BMRS MID, FUELINST, INDO and BOALF";
+const archiveSource = "Elexon BMRS MID, FUELINST, INDO, BOALF and PN";
 const values = [
   "price_gbp_mwh",
   "volume_mwh",
@@ -22,23 +22,24 @@ export type SettlementInput = Record<ValueColumn, number | null> & {
   settlement_period: number;
 };
 export type SettlementPoint = SettlementInput & {
-  curtailment_gbp_hr: number | null;
+  curtailment_gbp: number | null;
   source: string;
   updated_at: string;
 };
 
 const fields = ["start_time", "settlement_date", "settlement_period", ...values] as const;
-export const columns = [...fields, "curtailment_gbp_hr", "source", "updated_at"] as const;
+export const columns = [...fields, "curtailment_gbp", "source", "updated_at"] as const;
 const merged = (column: ValueColumn) => `coalesce(excluded.${column}, settlement_periods.${column})`;
-const valuePerHour = (price: string, mwh: string) => `CASE WHEN ${price} > 0 THEN ${price} * ${mwh} * 2 END`;
+const wholesaleValue = (price: string, mwh: string) => `${price} * ${mwh}`;
 const upsert = `
   INSERT INTO settlement_periods (${columns.join(", ")})
   SELECT ${fields.map((column) => `json_extract(value, '$.${column}')`).join(", ")},
-    ${valuePerHour("json_extract(value, '$.price_gbp_mwh')", "json_extract(value, '$.curtailment_mwh')")}, ?, ?
+    ${wholesaleValue("json_extract(value, '$.price_gbp_mwh')", "json_extract(value, '$.curtailment_mwh')")}, ?, ?
   FROM json_each(?) WHERE 1
   ON CONFLICT(start_time) DO UPDATE SET
     ${values.map((column) => `${column} = ${merged(column)}`).join(", ")},
-    curtailment_gbp_hr = ${valuePerHour(merged("price_gbp_mwh"), merged("curtailment_mwh"))},
+    curtailment_gbp = ${wholesaleValue(merged("price_gbp_mwh"), merged("curtailment_mwh"))},
+    source = excluded.source,
     updated_at = excluded.updated_at
   WHERE excluded.updated_at >= settlement_periods.updated_at
     AND (${values.map((column) => `${merged(column)} IS NOT settlement_periods.${column}`).join(" OR ")})`;
@@ -74,7 +75,8 @@ export async function history(db: D1Database, range: HistoryRange, now: number) 
     expected_periods: expected,
     recorded_periods: points.length,
     source: archiveSource,
-    curtailment_basis: "SO-flagged BOALF ramps across all fuels. MW drop times overlapping hours.",
+    curtailment_basis:
+      "SO-flagged output below notified levels across all fuels. Value uses the signed MID price for the same period.",
     window_from: iso(from),
     window_to: iso(to),
   };

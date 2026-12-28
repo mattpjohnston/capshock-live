@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { AxeBuilder } from "@axe-core/playwright";
 import { database } from "./database.mjs";
-import { setup, get } from "./feeds.mjs";
+import { setup, get, mid } from "./feeds.mjs";
 
 async function checkAccessibility(page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
@@ -12,20 +12,20 @@ async function checkAccessibility(page) {
     [],
   );
 }
-async function dashboard(t, env = {}) {
+async function dashboard(t, env = {}, feeds = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
+  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"], hasTouch: true });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
-  setup(t);
+  setup(t, feeds);
   let offline = false;
   await page.route("https://capshock.live/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (offline) return route.abort();
-    if (/^\/(?:app.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
+    if (/^\/(?:app.js|plot.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
       return route.fulfill({ path: "public" + url.pathname });
     }
     const response = await get(url.pathname + url.search, env, {
@@ -70,6 +70,23 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     for (const feature of ["zero", "liga", "calt"]) assert.ok(type[3].includes('"' + feature + '" 0'));
     const chart = page.getByRole("img", { name: /half-hourly wholesale/ });
     assert.ok(await chart.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+    const bounds = await page.evaluate(() => {
+      const main = document.querySelector("main");
+      const box = (sel) => main.querySelector(sel).getBoundingClientRect();
+      return {
+        rates: box("#lookup").bottom,
+        heading: box(".region h2").top - box(".prices h2").top,
+        bill: box(".cap span").bottom,
+        edge: box(".plot").right - box(".prices").right,
+      };
+    });
+    assert.equal(bounds.edge, 0);
+    if (width === 1280) assert.equal(bounds.heading, 0);
+    assert.ok(bounds.bill <= height && bounds.rates <= height);
+    await page
+      .getByText(/Typical bill.*$/, { exact: false })
+      .first()
+      .waitFor();
     await button("Export").click();
     const field = page.getByLabel("Live iframe");
     const fit = await field.evaluate((el) => {
@@ -82,17 +99,24 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
       );
     });
     assert.ok(fit, "The entire iframe must fit above Preview embed");
+    await button("Copy embed code").click();
+    await page.getByText("Embed code copied.").waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await field.inputValue());
     await checkAccessibility(page);
     await page.keyboard.press("Escape");
   }
   await page.setViewportSize({ width: 1280, height: 720 });
-  const alerts = button("Get alerts");
+  const alerts = button("Join alert waitlist");
   await alerts.press("Enter");
   await checkAccessibility(page);
   const email = page.getByLabel("Email address");
   assert.ok(await email.evaluate((el) => el === document.activeElement));
+  await email.fill("a".repeat(190) + "@example.org");
+  await button("Join waitlist").click();
+  await page.getByText(/64 characters/).waitFor();
+  assert.equal(await email.getAttribute("aria-invalid"), "true");
   await email.fill("reader@example.org");
-  await button("Sign up for alerts").click();
+  await button("Join waitlist").click();
   await page.getByText(/couldn't save/).waitFor();
   assert.equal(await email.inputValue(), "reader@example.org");
   await button("£7/month").click();
@@ -100,20 +124,29 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
   await page.keyboard.press("Escape");
   assert.ok(await alerts.evaluate((el) => el === document.activeElement));
   await button("Price table").click();
-  await page.getByRole("cell", { name: "7.228" }).waitFor();
+  await page.getByRole("cell", { name: "7.23" }).waitFor();
   await button("Share card").click();
   await button("Copy image").click();
   await page.getByText(/Copied the PNG/).waitFor();
   assert.equal(await page.evaluate(async () => (await navigator.clipboard.read())[0].types[0]), "image/png");
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 375, height: 780 });
-  const postcode = page.getByLabel("Outward postcode");
-  await postcode.fill("BT1");
+  const postcode = page.getByLabel(/Enter your GB postcode/);
+  await button("Look up postcode").click();
+  await page.getByText(/Enter a postcode such/).waitFor();
+  await postcode.fill("<b>test</b>");
+  await postcode.press("Enter");
+  assert.equal(await postcode.getAttribute("aria-invalid"), "true");
+  await postcode.fill("BT1 5GS");
   await postcode.press("Enter");
   await page.getByText(/Northern Ireland/).waitFor();
-  await postcode.fill("EH1");
+  const lookup = page.waitForRequest("**/api/regional?postcode=EH1");
+  await postcode.fill("EH1 1YZ");
   await button("Look up postcode").click();
+  await lookup;
   await page.getByText(/South Scotland/).waitFor();
+  await page.getByText("Electricity standing charge").waitFor();
+  await page.getByText("Gas standing charge").waitFor();
   await page.getByText("32.57 p/kWh").waitFor();
   await page.getByText("+£445/yr").waitFor();
   await checkAccessibility(page);
@@ -174,7 +207,7 @@ await test("Range links retain gaps and Pro return activates alerts and exports"
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await refreshed;
   await page.getByRole("cell", { name: "12-23 00:00" }).waitFor();
-  await page.getByLabel("Outward postcode").fill("SW1A");
+  await page.getByLabel(/Enter your GB postcode/).fill("SW1A");
   await page.getByText("33.08 p/kWh").waitFor();
   await page.getByText(/postcode estimate/).waitFor();
   await checkAccessibility(page);
@@ -207,5 +240,68 @@ await test("Range links retain gaps and Pro return activates alerts and exports"
   await page.getByText("Alerts are off.").waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#alarm").textContent(), "");
+  assert.deepEqual(errors, []);
+});
+
+await test("inspect negative and isolated prices by pointer, touch, keyboard and table", async (t) => {
+  const previous = { ...mid, startTime: "2026-12-28T16:00:00Z", price: -2.5 };
+  const { page, errors } = await dashboard(
+    t,
+    {},
+    {
+      MID: [previous, mid],
+      BOALF: Array.from({ length: 32 }, (_, i) => ({
+        soFlag: true,
+        bmUnit: "T_VKNGW-1",
+        acceptanceNumber: 100 + i,
+        acceptanceTime: "2026-12-28T17:30:00Z",
+        timeFrom: "2026-12-28T17:30:00Z",
+        timeTo: "2026-12-28T17:45:00Z",
+        levelFrom: 12,
+        levelTo: 12,
+      })),
+    },
+  );
+  page.setDefaultTimeout(5000);
+  await page.goto("https://capshock.live/");
+  const plot = page.locator(".plot");
+  assert.ok(
+    await plot
+      .locator(".zero-line")
+      .evaluate(
+        (line) => line.getBoundingClientRect().width > 0 && getComputedStyle(line).stroke === "rgb(149, 155, 159)",
+      ),
+  );
+  await page.getByText(/1 negative half-hour/).waitFor();
+  const out = plot.locator("output");
+  await plot.locator(".sample").last().hover();
+  await out.getByText(/7.228/).waitFor();
+  assert.match(await out.innerText(), /17:00 UTC/);
+  assert.match(await out.innerText(), /72.28 £\/MWh/);
+  await plot.focus();
+  await plot.press("ArrowLeft");
+  await out.getByText(/-0.250/).waitFor();
+  await checkAccessibility(page);
+  await plot.press("Escape");
+  assert.ok(await out.isHidden());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await plot.locator(".sample").first().tap();
+  await out.getByText(/-0.250/).waitFor();
+  await plot.locator(".crosshair").waitFor();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Price table").click();
+  const cells = page.locator("#settlements tr");
+  assert.deepEqual(await cells.first().locator("td").allTextContents(), ["17:00", "72.28", "7.23"]);
+  assert.deepEqual(await cells.last().locator("td").allTextContents(), ["16:00", "-2.50", "-0.25"]);
+  await button("View technical log").click();
+  await checkAccessibility(page);
+  const last = page.locator("#records tr").last();
+  assert.equal(await page.locator("#records tr").count(), 32);
+  await last.scrollIntoViewIfNeeded();
+  assert.ok(
+    await last.evaluate(
+      (row) => row.getBoundingClientRect().bottom <= row.closest(".scroll").getBoundingClientRect().bottom,
+    ),
+  );
   assert.deepEqual(errors, []);
 });

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { heldEnergy, instructions, notifications } from "../src/curtailment.ts";
 import worker from "../src/index.ts";
 import { database } from "./database.mjs";
 import { get, mid, setup } from "./feeds.mjs";
@@ -14,9 +17,49 @@ const ramp = {
   soFlag: true,
   timeFrom: "2026-12-28T17:15:00Z",
   timeTo: "2026-12-28T17:45:00Z",
-  levelFrom: 70,
-  levelTo: 30,
+  levelFrom: 12,
+  levelTo: 12,
 };
+
+const plan = {
+  bmUnit: ramp.bmUnit,
+  timeFrom: "2026-12-28T17:00:00Z",
+  timeTo: "2026-12-28T18:00:00Z",
+  levelFrom: 107,
+  levelTo: 107,
+};
+const register = [{ elexonBmUnit: ramp.bmUnit, bmUnitName: "Viking Energy Windfarm BMU-1", fuelType: "WIND" }];
+
+await test("the PN migration clears invalid ramp estimates without losing settlements", () => {
+  const db = new DatabaseSync(":memory:");
+  const run = (filename) => db.exec(readFileSync(new URL("../migrations/" + filename, import.meta.url), "utf8"));
+  try {
+    run("0002_wave1.sql");
+    db.exec(`INSERT INTO settlement_periods(start_time, settlement_date, settlement_period,
+      price_gbp_mwh, wind_mw, curtailment_mwh, curtailment_gbp_hr, curtailment_acceptances, source, updated_at)
+      VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 42.5, 10, 1445.60, 1, 'Elexon', CURRENT_TIMESTAMP)`);
+    run("0003_curtailment.sql");
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT price_gbp_mwh, wind_mw, curtailment_mwh, curtailment_gbp_hr, curtailment_gbp, curtailment_acceptances FROM settlement_periods",
+          )
+          .get(),
+      },
+      {
+        price_gbp_mwh: 72.28,
+        wind_mw: 42.5,
+        curtailment_mwh: null,
+        curtailment_gbp_hr: null,
+        curtailment_gbp: null,
+        curtailment_acceptances: null,
+      },
+    );
+  } finally {
+    db.close();
+  }
+});
 
 await test("scheduled snapshots preserve gaps and upsert complete settlement records", async (t) => {
   const db = database(t);
@@ -40,6 +83,7 @@ await test("scheduled snapshots preserve gaps and upsert complete settlement rec
     FUELINST: fuel,
     BOALF: [ramp, ramp],
     outturn: demand,
+    physical: { data: [plan] },
   };
   setup(t, feeds);
   const env = { ALERTS: db };
@@ -66,9 +110,9 @@ await test("scheduled snapshots preserve gaps and upsert complete settlement rec
   assert.equal(row.wind_mw, 42.5);
   assert.equal(row.gas_mw, 35);
   assert.equal(row.demand_mw, 25_052);
-  assert.equal(row.curtailment_mwh, 10);
+  assert.equal(row.curtailment_mwh, 23.75);
   assert.equal(row.curtailment_acceptances, 1);
-  assert.equal(row.curtailment_gbp_hr, 2 * 10 * 72.28);
+  assert.equal(row.curtailment_gbp, 23.75 * 72.28);
 
   const replay = { scheduledTime: now + 5 * 60_000 };
   await worker.scheduled(replay, env);
@@ -82,7 +126,7 @@ await test("scheduled snapshots preserve gaps and upsert complete settlement rec
   assert.equal(revision.points[1].price_gbp_mwh, -4);
   assert.equal(revision.points[1].wind_mw, 42.5);
   assert.equal(revision.points[1].demand_mw, 25_052);
-  assert.equal(revision.points[1].curtailment_gbp_hr, null);
+  assert.equal(revision.points[1].curtailment_gbp, 23.75 * -4);
 
   for (const [value, expected] of [
     ["24h", 48],
@@ -118,48 +162,100 @@ await test("a snapshot queues settlement ingestion without waiting for storage",
   assert.equal((await (await range(db, "7d")).json()).recorded_periods, 1);
 });
 
-await test("BOALF estimate clips observed ramps, excludes upturns and classifies only registered wind", async (t) => {
-  const gas = { ...ramp, bmUnit: "T_GAS-1", levelFrom: 45, levelTo: 25 };
+await test("a flat accepted instruction holds 47.5 MWh of wind below plan for 30 minutes", async (t) => {
+  const longHold = { ...ramp, acceptanceTime: "2026-12-28T14:10:00Z", timeFrom: "2026-12-28T14:15:00Z" };
+  const future = { ...ramp, acceptanceNumber: 11, timeFrom: "2026-12-28T17:50:00Z", timeTo: "2026-12-28T18:10:00Z" };
   setup(t, {
-    BOALF: [
-      { ...ramp, timeFrom: "2026-12-28T17:00:00Z" },
-      { ...ramp, timeFrom: "2026-12-28T17:00:00Z" },
-      gas,
-      { ...gas, acceptanceNumber: 11, levelFrom: 0 },
-      { ...gas, acceptanceNumber: 12, soFlag: false },
-      { ...gas, acceptanceNumber: 13, timeFrom: "2026-12-28T17:40:00Z", timeTo: "2026-12-28T17:55:00Z" },
-    ],
-    all: [
-      { elexonBmUnit: "T_WIND-1", fuelType: "WIND" },
-      { elexonBmUnit: "T_GAS-1", fuelType: "CCGT" },
-    ],
+    BOALF: [longHold, longHold, future],
+    all: register,
+    physical: { data: [plan] },
   });
-  const { turnDown } = await (await get("/api/snapshot")).json();
+  const { turnDown, constraints } = await (await get("/api/snapshot")).json();
+  assert.deepEqual(constraints, [
+    { unit: longHold.bmUnit, number: longHold.acceptanceNumber, time: longHold.acceptanceTime },
+  ]);
   assert.equal(turnDown.from, "2026-12-28T17:15:00Z");
   assert.equal(turnDown.to, "2026-12-28T17:45:00Z");
-  assert.equal(turnDown.acceptances, 3);
-  assert.equal(turnDown.windMwh, 20);
-  assert.equal(turnDown.windGbpHr, 20 * 72.28 * 2);
-  assert.ok(Math.abs(turnDown.mwh - (20 + 10 + 20 / 12)) < 1e-10);
-  assert.equal(turnDown.benchmark, "latest-mid");
+  assert.equal(turnDown.acceptances, 1);
+  assert.equal(turnDown.mwh, 47.5);
+  assert.equal(turnDown.windMwh, 47.5);
+  assert.equal(turnDown.partial, false);
+  assert.equal(turnDown.windPartial, false);
+  assert.equal(turnDown.sampleAt, longHold.acceptanceTime);
   assert.equal(turnDown.benchmarkGbpMwh, 72.28);
   assert.equal(turnDown.benchmarkAt, mid.startTime);
-  assert.equal(turnDown.gbpHr, turnDown.mwh * 72.28 * 2);
+  assert.equal(turnDown.gbp, 47.5 * 72.28);
+  assert.equal(turnDown.windGbp, 47.5 * 72.28);
+  assert.deepEqual(turnDown.units, [
+    { unit: ramp.bmUnit, name: "Viking Energy wind farm unit 1", fuel: "WIND", averageMw: 95, mwh: 47.5 },
+  ]);
+  const page = await (await get("/")).text();
+  assert.match(page, /Viking Energy wind farm unit 1/);
+  assert.match(page, /47\.5<small> MWh/);
+  assert.match(page, /£3,433<\/data>/);
+  assert.doesNotMatch(page, /£\/hr|£3,433\.30/);
+  const csv = await (await get("/api/export.csv")).text();
+  assert.match(csv, /curtailment_mwh,curtailment_gbp,benchmark_time_utc/);
+  assert.match(
+    csv,
+    /BOALF\/PN,2026-12-28T17:15:00Z,,72.28,,Identified wind,,2026-12-28T17:45:00Z,47.5,3433.3,2026-12-28T17:00:00Z,false/,
+  );
 });
 
-await test("unclassified ramps keep the all-fuel estimate and use a labelled fallback for negative MID", async (t) => {
-  const previous = { ...mid, startTime: "2026-12-28T16:00:00Z", settlementPeriod: 33 };
-  const quotes = [previous, { ...mid, price: -5 }];
-  setup(t, { BOALF: [ramp], MID: quotes });
+await test("later instructions supersede older segments, including a non-constraint instruction", () => {
+  const later = {
+    ...ramp,
+    acceptanceTime: "2026-12-28T17:25:00Z",
+    acceptanceNumber: 11,
+    timeFrom: "2026-12-28T17:30:00Z",
+    levelFrom: 67,
+    levelTo: 67,
+  };
+  const from = Date.parse(ramp.timeFrom);
+  const baseline = notifications([plan]);
+  const units = new Map([[ramp.bmUnit, { name: "Viking Energy", fuel: "WIND" }]]);
+  const estimate = heldEnergy(instructions([later, ramp], now), baseline, units, from, now);
+  assert.equal(estimate.mwh, (95 + 40) / 4);
+  assert.equal(estimate.acceptances, 2);
+
+  const resumed = heldEnergy(instructions([ramp, { ...later, soFlag: false }], now), baseline, units, from, now);
+  assert.equal(resumed.mwh, 95 / 4);
+  assert.equal(resumed.acceptances, 1);
+});
+
+await test("integrates only the positive area when planned and accepted curves cross", () => {
+  const ramping = { ...ramp, levelFrom: 87, levelTo: 127 };
+  const from = Date.parse(ramp.timeFrom);
+  const result = heldEnergy(instructions([ramping], now), notifications([plan]), new Map(), from, now);
+  assert.equal(result.mwh, 2.5);
+  assert.equal(result.windMwh, null);
+});
+
+await test("missing notifications yield partial coverage and signed MID is preserved", async (t) => {
+  const quotes = [{ ...mid, price: -5 }];
+  const other = { ...ramp, bmUnit: "T_GAS-1" };
+  const physical = { data: [plan] };
+  setup(t, {
+    BOALF: [ramp, other],
+    MID: quotes,
+    all: [...register, { elexonBmUnit: other.bmUnit, fuelType: "CCGT" }],
+    physical,
+  });
   let { turnDown } = await (await get("/api/snapshot")).json();
-  assert.equal(turnDown.mwh, 20);
-  assert.equal(turnDown.windMwh, null);
-  assert.equal(turnDown.windGbpHr, null);
-  assert.equal(turnDown.benchmark, "last-positive-mid");
-  assert.equal(turnDown.benchmarkAt, previous.startTime);
-  quotes.shift();
+  assert.equal(turnDown.partial, true);
+  assert.equal(turnDown.windPartial, false);
+  assert.equal(turnDown.mwh, 47.5);
+  assert.equal(turnDown.windMwh, 47.5);
+  assert.equal(turnDown.gbp, -237.5);
+  quotes[0].price = 0;
   ({ turnDown } = await (await get("/api/snapshot")).json());
-  assert.equal(turnDown.benchmark, "ofgem-retail");
-  assert.equal(turnDown.benchmarkGbpMwh, 326.9);
-  assert.equal(turnDown.benchmarkAt, null);
+  assert.equal(turnDown.gbp, 0);
+  quotes.length = 0;
+  ({ turnDown } = await (await get("/api/snapshot")).json());
+  assert.equal(turnDown.gbp, null);
+  physical.data.length = 0;
+  ({ turnDown } = await (await get("/api/snapshot")).json());
+  assert.equal(turnDown.mwh, null);
+  assert.equal(turnDown.windMwh, null);
+  assert.equal(turnDown.windPartial, true);
 });

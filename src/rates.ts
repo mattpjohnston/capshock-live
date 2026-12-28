@@ -89,6 +89,17 @@ function capRates(id: DnoId, estimated: boolean) {
   };
 }
 
+const regionalCaps = Array.from(dnoIds.values(), (id) => capRates(id, false));
+function spread(key: "electricityUnitPence" | "electricityStandingPence") {
+  const values = regionalCaps.map((region) => region[key]);
+  return Math.min(...values).toFixed(2) + "p–" + Math.max(...values).toFixed(2) + "p";
+}
+export const january = {
+  unit: spread("electricityUnitPence"),
+  standing: spread("electricityStandingPence"),
+  sourceUrl,
+};
+
 export async function regional(code: string) {
   const live = await lookup(code);
   const liveId = live?.regionid == null ? undefined : dnoIds.get(live.regionid);
