@@ -20,11 +20,27 @@ async function refresh() {
     if (!response.ok) throw Error();
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
     if (!doc.querySelector("#status")) throw Error();
-    select("main").className = doc.querySelector("main").className;
-    for (const id of ["quote", "mix", "carbon", "turn-down", "count", "latest", "records", "settlements", "coverage"]) {
+    for (const id of [
+      "quote",
+      "mix",
+      "bottlenecks",
+      "log-summary",
+      "log-end",
+      "records",
+      "settlements",
+      "coverage",
+      "row-count",
+      "negative",
+    ]) {
       document.getElementById(id).replaceWith(doc.getElementById(id));
     }
-    select(".graph").replaceChildren(doc.querySelector(".plot"));
+    const plot = select(".plot");
+    const nextPlot = doc.querySelector(".plot");
+    for (const name of ["aria-label", "tabindex", "data-periods"]) {
+      if (nextPlot.hasAttribute(name)) plot.setAttribute(name, nextPlot.getAttribute(name));
+      else plot.removeAttribute(name);
+    }
+    plot.replaceChildren(...nextPlot.childNodes);
     select("#offline").textContent = "";
     const alarm = select("#alarm");
     if (alarm) {
@@ -38,6 +54,7 @@ async function refresh() {
     if (select("#alarm")) select("#alarm").textContent = "";
     statusNode().className = "delayed";
     select("#status strong").textContent = "Stale";
+    for (const stamp of document.querySelectorAll("time[data-age]")) stamp.textContent = stamp.title;
     select("#offline").textContent = "Refresh failed. Showing the last snapshot. We'll try again in a minute.";
   } finally {
     updating = false;
@@ -52,6 +69,7 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
   if (button.dataset.open === "exports") {
+    select("#copied").textContent = "";
     const frame = select("#frame");
     frame.value = frame.defaultValue.replace("https://capshock.live", location.origin);
   }
@@ -68,24 +86,16 @@ document.addEventListener("click", (event) => {
       control.setAttribute("aria-pressed", String(control === button));
 });
 
-select(".graph").addEventListener("pointermove", (event) => {
-  const plot = select(".plot");
-  const box = plot.getBoundingClientRect();
-  const periods = Number(plot.dataset.periods);
-  const slot = Math.round(((event.clientX - box.left) * periods) / box.width);
-  const row = select(`#settlements tr[data-slot="${slot}"]`);
-  const out = plot.querySelector("output");
-  out.hidden = !row;
-  if (row) {
-    const when = document.createElement("time");
-    when.textContent = row.cells[0].textContent + " UTC";
-    out.replaceChildren(when, measurement(row.cells[2].textContent, " p/kWh"));
-    const edge = Math.min(box.width / 2, out.offsetWidth / 2);
-    out.style.left = Math.max(edge, Math.min(box.width - edge, (slot * box.width) / periods)) + "px";
+select("#copy-code")?.addEventListener("click", async () => {
+  const frame = select("#frame");
+  const status = select("#copied");
+  try {
+    await navigator.clipboard.writeText(frame.value);
+    status.textContent = "Embed code copied.";
+  } catch {
+    frame.select();
+    status.textContent = "Clipboard unavailable. Copy the selected code.";
   }
-});
-select(".graph").addEventListener("pointerleave", () => {
-  select(".plot output").hidden = true;
 });
 
 async function request(path, body, signal) {
@@ -104,16 +114,36 @@ function message(err) {
   return err instanceof TypeError || err.name === "TimeoutError" ? "Connection failed. Try again." : err.message;
 }
 const lookup = select("#lookup");
+const postcode = select("#postcode");
+const district = () => new RegExp(postcode.pattern).exec(postcode.value.trim())?.[1]?.toUpperCase();
 let pendingLookup;
 let lookupTimer;
+function validateField(input, hint, target) {
+  if (!input) return;
+  input.addEventListener("invalid", (event) => {
+    event.preventDefault();
+    input.setAttribute("aria-invalid", "true");
+    input.setAttribute("aria-describedby", target.id);
+    target.textContent = hint;
+    input.focus();
+  });
+  input.addEventListener("input", () => {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+    target.replaceChildren();
+  });
+}
+validateField(postcode, "Enter a postcode such as SW1A or SW1A 1AA.", select("#local"));
+validateField(
+  select("#signup input"),
+  "Use a valid email address with up to 64 characters before @ and 254 in total.",
+  select("#signup-status"),
+);
 lookup?.addEventListener("input", () => {
   clearTimeout(lookupTimer);
   pendingLookup?.abort();
-  select("#local").replaceChildren();
-  const code = lookup.elements.postcode.value.trim().toUpperCase();
-  if (/^[A-Z]{1,2}\d[\dA-Z]?$/.test(code)) {
-    lookupTimer = setTimeout(() => void showArea(false), 450);
-  }
+  select("#spread").hidden = false;
+  if (district()) lookupTimer = setTimeout(() => void showArea(false), 450);
 });
 lookup?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -125,7 +155,9 @@ async function showArea(submitted) {
   pendingLookup = new AbortController();
   const { signal } = pendingLookup;
   const out = select("#local");
-  const code = lookup.elements.postcode.value.trim().toUpperCase();
+  const code = district();
+  if (!code) return;
+  if (submitted) postcode.value = code;
   out.textContent = "Looking up " + code + "…";
   try {
     const data = await request("regional?postcode=" + encodeURIComponent(code), undefined, signal);
@@ -148,15 +180,17 @@ async function showArea(submitted) {
       rates.append(row);
     }
     rate("Electricity", cap.electricityUnitPence.toFixed(2), " p/kWh");
-    rate("Standing charge", cap.electricityStandingPence.toFixed(2), " p/day");
+    rate("Electricity standing charge", cap.electricityStandingPence.toFixed(2), " p/day");
     rate("Gas", cap.gasUnitPence.toFixed(2), " p/kWh");
-    rate("Standing charge", cap.gasStandingPence.toFixed(2), " p/day");
+    rate("Gas standing charge", cap.gasStandingPence.toFixed(2), " p/day");
     rate("Typical dual fuel", "£" + cap.annualPounds.toLocaleString("en-GB"), "/yr");
     rate("Change since Oct 2026", "+£" + cap.annualDeltaPounds, "/yr");
     const operator = document.createElement("span");
-    operator.textContent = data.dno + (cap.estimated ? " (postcode estimate)" : "");
+    operator.textContent =
+      data.dno.replace(/^UKPN /, "UK Power Networks ") + (cap.estimated ? " (postcode estimate)" : "");
     const heading = document.createElement("h3");
-    heading.textContent = "Direct Debit rates";
+    heading.textContent = "January to March 2027, Direct Debit";
+    select("#spread").hidden = true;
     out.replaceChildren(title, operator, heading, source, rates);
     if (!data.time || data.forecast === null) {
       const note = document.createElement("p");
@@ -169,8 +203,18 @@ async function showArea(submitted) {
       provider.className = "source";
       const when = document.createElement("time");
       when.dateTime = data.time;
-      when.textContent = data.time.slice(0, 10) + " " + data.time.slice(11, 16) + " UTC";
-      provider.append("NESO Carbon Intensity", when);
+      when.title = new Date(data.time).toUTCString();
+      const date =
+        data.time.slice(0, 10) === statusNode().dataset.at.slice(0, 10)
+          ? ""
+          : new Date(data.time).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) + " ";
+      when.textContent =
+        date +
+        data.time.slice(11, 16) +
+        "–" +
+        new Date(Date.parse(data.time) + 1800000).toISOString().slice(11, 16) +
+        " UTC";
+      provider.append("NESO, ", when);
       const fuels = document.createElement("ul");
       for (const part of data.mix.filter((m) => m.percent > 0).toSorted((a, b) => b.percent - a.percent)) {
         const item = document.createElement("li");
@@ -189,9 +233,12 @@ async function showArea(submitted) {
     if (signal.aborted) return;
     out.textContent = message(err);
   }
-  if (submitted && matchMedia("(max-width:680px)").matches) {
-    lookup.elements.postcode.blur();
-    select(".region").scrollIntoView({ block: "center" });
+  if (submitted) {
+    if (matchMedia("(pointer: coarse)").matches) postcode.blur();
+    out.scrollIntoView({
+      block: "nearest",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
   }
 }
 select("#signup")?.addEventListener("submit", async (event) => {

@@ -2,7 +2,6 @@ const paths = {
   share: "M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2",
   download: "M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5",
   close: "M5 5l14 14M5 19 19 5",
-  arrow: "M3 12h17m-6-6 6 6-6 6",
   diagonal: "M5 19 19 5H7m12 0v12",
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.2",
   copy: "M8 8h13v13H8zM4 16H3V3h13v1",

@@ -12,6 +12,7 @@
 }
 :root {
   color-scheme: dark;
+  --word-space: 0.06em;
   --backdrop: #000b;
   --base: #101112;
   --panel: #191a1c;
@@ -60,6 +61,7 @@
   background: var(--base);
   color: var(--ink);
   font: var(--regular) var(--body)/1.5 var(--sans);
+  word-spacing: var(--word-space);
 }
 * {
   box-sizing: border-box;
@@ -101,6 +103,7 @@ textarea,
 a {
   color: inherit;
   font: inherit;
+  word-spacing: inherit;
 }
 button,
 .button,
@@ -164,7 +167,6 @@ svg {
   margin: auto;
   padding: 0 var(--edge);
 }
-header,
 h1,
 nav,
 button,
@@ -172,7 +174,6 @@ button,
 .heading,
 .quote,
 .quote > data,
-.source,
 #status,
 .cap,
 .buttons,
@@ -183,50 +184,41 @@ form {
   align-items: center;
   gap: var(--space-03);
 }
-header,
 .heading,
 footer div {
   justify-content: space-between;
 }
 header {
-  padding: var(--space-05) 0;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-06);
+  align-items: center;
+  padding-block: var(--space-05);
   border-bottom: var(--rule);
+}
+header p {
+  max-width: 52ch;
+  font-size: var(--caption);
 }
 nav button:not(.primary) {
   color: var(--sub);
 }
-nav button:hover {
+nav button:not(.primary):hover {
   color: var(--ink);
 }
 nav .primary {
   margin-left: var(--space-03);
 }
 main {
-  --accent: var(--primary);
   display: grid;
   grid-template-columns: minmax(0, 16fr) minmax(0, 8fr);
   column-gap: var(--gutter);
 }
-main.above {
-  --accent: var(--amber);
-}
-main.missing {
-  --accent: var(--sub);
-}
 section {
   min-width: 0;
-  padding-block: var(--space-07);
+  padding-block: var(--space-06);
 }
-.generation {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.generation .mix {
-  flex: 1;
-}
-.carbon,
-.region,
+.region + .mix,
 .pulse,
 footer {
   border-top: var(--rule);
@@ -243,6 +235,7 @@ small,
 td,
 textarea,
 .plot {
+  word-spacing: normal;
   font-family: var(--mono);
   font-weight: var(--regular);
   font-variant-numeric: tabular-nums;
@@ -265,14 +258,20 @@ small {
 .source,
 #status {
   color: var(--sub);
-  gap: var(--space-05);
   font-size: var(--caption);
-  margin-top: var(--space-02);
-  flex-wrap: wrap;
-  row-gap: var(--space-01);
 }
-.source time,
-#status time {
+.source {
+  display: inline-block;
+  margin-top: var(--space-02);
+}
+#status {
+  flex-wrap: wrap;
+  margin-top: var(--space-02);
+}
+#status .source {
+  margin: 0;
+}
+.source time {
   font-size: var(--micro);
 }
 #status strong {
@@ -280,6 +279,7 @@ small {
   font-weight: var(--medium);
 }
 #status.delayed strong,
+.delay,
 #offline {
   color: var(--amber);
 }
@@ -296,12 +296,14 @@ small {
   background: var(--selected);
   color: var(--ink);
 }
+.switch {
+  margin-right: calc(-1 * var(--space-04));
+}
 .quote {
   gap: var(--space-06);
-  align-items: baseline;
   flex-wrap: wrap;
-  row-gap: 0;
-  margin-top: var(--space-04);
+  row-gap: var(--space-02);
+  margin-top: var(--space-03);
 }
 .quote > data {
   font-size: var(--price);
@@ -312,29 +314,25 @@ small {
 .quote > data small {
   font-size: var(--title);
 }
-.quote strong {
-  color: var(--accent);
-  font-size: var(--control);
-  font-family: var(--sans);
-  font-weight: var(--medium);
+.quote p {
+  flex: 1 1 25ch;
+  max-width: 44ch;
 }
-.quote strong small,
-.cap data:last-child small,
+.quote strong {
+  color: var(--amber);
+  display: block;
+}
+.cap small,
 li data small {
   font-size: inherit;
   color: inherit;
 }
-.quote strong data {
-  color: inherit;
-  font-size: var(--title);
-}
 .graph,
 .table {
   height: var(--graph);
-  margin-top: var(--space-06);
 }
 .graph {
-  padding: var(--space-03) var(--space-06) var(--space-07) var(--space-08);
+  padding: var(--space-03) 0 var(--space-09) var(--space-09);
 }
 .plot {
   position: relative;
@@ -351,12 +349,21 @@ li data small {
   white-space: nowrap;
 }
 .ytick {
-  right: calc(100% + var(--space-04));
+  right: calc(100% + var(--space-03));
   transform: translateY(-50%);
 }
 .xtick {
-  top: calc(100% + var(--space-04));
+  top: calc(100% + var(--space-03));
   transform: translateX(-50%);
+}
+.xtick.first {
+  transform: none;
+}
+.xtick.last {
+  transform: translateX(-100%);
+}
+.xtick > span {
+  display: block;
 }
 .reference {
   left: 0;
@@ -372,17 +379,43 @@ li data small {
   background: var(--base);
 }
 .reference span:first-child {
+  word-spacing: var(--word-space);
   font-family: var(--sans);
   font-weight: var(--medium);
 }
+.crosshair {
+  position: absolute;
+  bottom: 0;
+  border-inline-start: var(--hairline) solid var(--sub);
+  pointer-events: none;
+}
+.sample.active {
+  stroke: var(--ink);
+  stroke-width: var(--space-01);
+  paint-order: stroke;
+}
 .plot output:not([hidden]) {
-  display: flex;
-  gap: var(--space-04);
+  display: grid;
+  gap: var(--space-01);
   transform: translateX(-50%);
-  background: var(--selected);
+  background: var(--panel);
   color: var(--ink);
+  border: var(--rule);
   padding: var(--space-03);
-  top: 32%;
+  top: var(--space-09);
+  pointer-events: none;
+}
+.plot output.lower:not([hidden]) {
+  top: auto;
+  bottom: 0;
+}
+.plot output > span {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-03);
+}
+.plot output small {
+  font-size: inherit;
 }
 .empty {
   left: 50%;
@@ -401,11 +434,23 @@ li data small {
     display: block;
   }
 }
-.cap {
-  margin-top: var(--space-05);
+.cap,
+#negative:not(:empty),
+.secondary,
+.embed-tools,
+.carbon,
+.stations li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-03);
+  justify-content: space-between;
+}
+.cap,
+#negative:not(:empty) {
+  margin-top: var(--space-03);
   color: var(--sub);
-  font-size: var(--caption);
-  gap: var(--space-04);
+  flex-wrap: wrap;
+  font-size: var(--body);
 }
 .cap button,
 .link {
@@ -419,16 +464,27 @@ li data small {
   background: none;
   text-decoration: underline;
 }
-.cap svg,
-.link svg {
+.cap svg {
   width: var(--space-05);
   height: var(--space-05);
 }
-.cap span {
-  margin-left: auto;
+.secondary button:not([data-open="about"]) {
+  display: none;
 }
-.cap data:last-child {
-  color: var(--red);
+.carbon {
+  margin-top: var(--space-06);
+  flex-wrap: wrap;
+}
+.carbon h3 {
+  margin: 0;
+  margin-right: auto;
+}
+.band {
+  font-size: var(--caption);
+  color: var(--ink);
+  font-weight: var(--medium);
+  background: var(--selected);
+  padding: var(--space-01) var(--space-03);
 }
 ul {
   padding: 0;
@@ -464,26 +520,29 @@ td {
   height: 100%;
   background: var(--bar);
 }
-.mix li:first-child .track div {
-  background: var(--primary);
-}
 .link {
-  font-size: var(--body);
+  font-size: var(--caption);
   color: var(--sub);
+  text-decoration: underline;
+  text-underline-offset: var(--space-02);
 }
-#count {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-03);
-  flex-wrap: wrap;
-  margin-block: var(--space-03) var(--space-05);
+#bottlenecks p {
+  margin-top: var(--space-03);
 }
-#count .source {
-  margin: 0;
+.stations {
+  margin-top: var(--space-04);
 }
-#count data {
-  font-size: var(--control);
+.stations li {
+  padding-block: var(--space-02);
+  font-size: var(--caption);
+}
+.stations span,
+.cap > span {
+  text-wrap: pretty;
+}
+.stations span {
+  overflow-wrap: anywhere;
+  color: var(--sub);
 }
 table {
   border-collapse: collapse;
@@ -501,14 +560,34 @@ th {
   top: 0;
   background: var(--base);
 }
-td {
-  border-top: var(--rule);
+caption {
+  text-align: left;
+  color: var(--sub);
 }
-td[colspan] {
+thead {
+  border-bottom: var(--rule);
+}
+th:first-child,
+td:first-child,
+.scroll :is(th, td) {
   text-align: left;
 }
-.region p {
-  margin: var(--space-03) 0 var(--space-05);
+td {
+  font-weight: var(--reading);
+}
+.scroll td {
+  overflow-wrap: anywhere;
+  font-weight: var(--regular);
+}
+.pulse tbody th {
+  position: static;
+  color: var(--ink);
+}
+#spread {
+  margin-top: var(--space-05);
+}
+#spread .readings {
+  margin-top: var(--space-03);
 }
 input,
 textarea {
@@ -524,14 +603,26 @@ input::placeholder {
   color: var(--muted);
 }
 #lookup {
-  gap: var(--space-04);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-03);
+  margin-top: var(--space-05);
 }
-#lookup button,
+#lookup label {
+  grid-column: 1/-1;
+  font-size: var(--caption);
+}
+#lookup button {
+  border: var(--hairline) solid var(--sub);
+  height: 100%;
+}
+[aria-invalid="true"] {
+  border-color: var(--amber);
+}
 .buttons > * {
   background: var(--selected);
   color: var(--ink);
 }
-#lookup button:hover,
 .buttons > *:hover {
   background: var(--line);
 }
@@ -624,7 +715,8 @@ dialog img {
 }
 dialog a {
   width: fit-content;
-  color: var(--primary);
+  color: var(--ink);
+  text-decoration: underline;
 }
 dialog form {
   display: block;
@@ -636,15 +728,36 @@ dialog form {
   flex: 1;
   margin: 0;
 }
+#actions[open] {
+  display: flex;
+  flex-direction: column;
+}
+#actions .heading {
+  flex-wrap: wrap;
+  margin: 0;
+}
 .scroll {
-  max-height: 52dvh;
-  overflow: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-bottom: var(--space-05);
 }
 .scroll th {
   background: var(--panel);
 }
-.embed .pulse {
-  grid-column: 1/-1;
+#log-end {
+  font-size: var(--caption);
+  margin-bottom: 0;
+}
+.embed-tools {
+  flex-wrap: wrap;
+  margin-top: var(--space-05);
+}
+#copy-code {
+  background: var(--selected);
+}
+#copy-code:hover {
+  background: var(--line);
 }
 @media (max-width: 68rem) {
   :root {
@@ -670,27 +783,36 @@ dialog form {
   main {
     grid-template-columns: 100%;
   }
+  .market,
   .generation {
+    display: contents;
+  }
+  .pulse {
+    order: 1;
+  }
+  .mix {
     border-top: var(--rule);
   }
-  .mix li {
-    grid-template-columns: 1fr 9ch 7ch;
+  header {
+    grid-template-columns: 1fr auto;
+    gap: var(--space-03);
+  }
+  header p {
+    grid-row: 2;
+    grid-column: 1/-1;
+    max-width: none;
   }
   .mix ul {
     gap: var(--space-04);
   }
-  section {
-    padding-block: var(--space-06);
-  }
   .region {
-    grid-row: 2;
     border-top: var(--rule);
   }
 }
 @media (max-width: 40rem) {
   :root {
     --edge: var(--space-05);
-    --graph: 16rem;
+    --graph: 14rem;
     --large: 1.125rem;
     --title: 1.125rem;
     --price: 3.25rem;
@@ -698,55 +820,57 @@ dialog form {
   header {
     padding-block: var(--space-04);
   }
-  nav,
+  header nav button:not(.primary) {
+    display: none;
+  }
   h1 {
     gap: var(--space-02);
   }
-  nav button:not(.primary) {
-    padding: 0;
-    min-width: var(--space-08);
-  }
-  nav button span {
-    display: none;
-  }
   nav .primary {
-    margin-left: 0;
+    margin: 0;
     padding-inline: var(--space-04);
     font-size: var(--caption);
   }
-  .quote {
-    align-items: baseline;
-    column-gap: var(--space-04);
+  section {
+    padding-block: var(--space-05);
   }
-  .quote strong {
-    font-size: var(--body);
+
+  .quote p {
+    max-width: none;
+    font-size: var(--caption);
   }
-  .quote small,
-  .quote strong data {
+  .quote > data small {
     font-size: var(--control);
   }
-  .source,
-  #status {
-    column-gap: var(--space-04);
+  #lookup {
+    margin-top: var(--space-03);
   }
-  .graph {
-    padding-left: var(--space-07);
-    padding-right: var(--space-05);
+  .cap,
+  #negative:not(:empty) {
+    font-size: var(--caption);
+    row-gap: 0;
+  }
+  .secondary {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .secondary button:not([data-open="about"]) {
+    display: flex;
+  }
+  .secondary button {
+    gap: var(--space-02);
+  }
+  .pulse .heading {
+    flex-wrap: wrap;
+  }
+  #bottlenecks th {
+    max-width: 10ch;
+  }
+  #bottlenecks th + th {
+    padding-left: var(--space-03);
   }
   .xtick.minor {
     display: none;
-  }
-  .cap {
-    flex-wrap: wrap;
-  }
-  .cap span {
-    display: none;
-  }
-  .cap button {
-    margin-right: auto;
-  }
-  .cap small {
-    font-size: var(--micro);
   }
   .reference {
     font-size: var(--micro);
@@ -764,20 +888,25 @@ dialog form {
     --edge: var(--space-04);
     --price: 3rem;
   }
-  nav button:not(.primary) {
-    min-width: var(--space-07);
-  }
-  h1 {
+  h1,
+  h2 {
     font-size: var(--control);
-  }
-  .quote strong {
-    flex-basis: 100%;
-  }
-  .cap {
-    font-size: var(--micro);
   }
   .switch button {
     padding-inline: var(--space-03);
+  }
+  .switch {
+    margin-right: calc(-1 * var(--space-03));
+  }
+  .cap,
+  .link,
+  .scroll table,
+  .pulse table,
+  .pulse small {
+    font-size: var(--micro);
+  }
+  .secondary svg {
+    display: none;
   }
 }
 @media (forced-colors: active) {
@@ -827,12 +956,6 @@ dialog form {
 #coverage {
   text-align: right;
 }
-#coverage small {
-  font-size: inherit;
-}
-#coverage time {
-  display: block;
-}
 .readings,
 .readings dd {
   margin: 0;
@@ -855,9 +978,6 @@ dialog form {
 .readings dt {
   color: var(--sub);
 }
-#turn-down {
-  margin-block: var(--space-04) var(--space-06);
-}
 #local h3 {
   color: var(--ink);
   margin-top: var(--space-04);
@@ -873,34 +993,4 @@ dialog form {
   grid-column: 1/-1;
   padding-block: var(--space-03);
   color: var(--amber);
-}
-@media (max-width: 40rem) {
-  #coverage {
-    text-align: left;
-  }
-  .range nav {
-    flex-basis: 100%;
-  }
-}
-#turn-down th:first-child {
-  text-align: left;
-}
-#turn-down tbody th {
-  border-top: var(--rule);
-  position: static;
-  color: var(--ink);
-}
-#turn-down small {
-  font-size: var(--micro);
-}
-#coverage small {
-  margin-left: var(--space-03);
-}
-#coverage time {
-  white-space: normal;
-}
-@media (max-width: 23rem) {
-  #turn-down data {
-    white-space: normal;
-  }
 }
