@@ -55,7 +55,7 @@ Build **ONLY Brief #1 (CapShock Live)** from the studio brief (ignore Briefs #2 
 
 ### Tooling & Platform Rules
 - Package manager: **pnpm** (`pnpm-lock.yaml`, Node 24 LTS). Never commit `package-lock.json`.
-- Workers build/types/deploy: run `pnpm run types` (`wrangler types`) after any binding change; deploy via `pnpm exec wrangler deploy`.
+- Workers build/types/deploy: use the Cloudflare `cf` CLI (`cloudflare.config.ts`, `cf dev`, `cf build`, `cf deploy`, `cf workers types`, `cf workers secrets`). Never add `wrangler` or `wrangler.jsonc`. Run `pnpm run types` (`cf workers types`) after any binding change; deploy staging preview via `cf deploy` (or `pnpm exec cf deploy`).
 - Keep `pnpm run typecheck && pnpm run build && pnpm run test:e2e` AND `npm run typecheck && npm run build && npm run test:e2e` passing with exit 0.
 - No paid service beyond Cloudflare Workers Paid and Stripe. No unnecessary runtime dependencies — prefer Web APIs, Workers built-ins, and zero-dependency SVG/HTML/CSS.
 - Public pages show only the **CapShock Live** brand and `support@capshock.live`. Never name the owner or describe how the business is run.
