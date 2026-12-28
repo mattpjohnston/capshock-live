@@ -793,3 +793,114 @@ dialog form {
     outline: var(--hairline) solid Highlight;
   }
 }
+.range {
+  display: flex;
+  gap: var(--space-03);
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--space-05);
+}
+.range nav {
+  gap: var(--space-01);
+}
+.range a {
+  color: var(--sub);
+  font: var(--medium) var(--caption)/1.5 var(--sans);
+  padding: var(--space-03) var(--space-04);
+  border-radius: var(--radius);
+}
+.range a[aria-current] {
+  background: var(--selected);
+  color: var(--ink);
+}
+.range + .graph,
+.range ~ .table {
+  margin-top: var(--space-03);
+}
+#coverage,
+#local a,
+.credit {
+  font-size: var(--micro);
+  color: var(--sub);
+}
+#coverage {
+  text-align: right;
+}
+#coverage small {
+  font-size: inherit;
+}
+#coverage time {
+  display: block;
+}
+.readings,
+.readings dd {
+  margin: 0;
+}
+.readings > div,
+#local h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-03);
+  flex-wrap: wrap;
+}
+.readings > div {
+  padding-block: var(--space-02);
+}
+.readings dd {
+  text-align: right;
+  margin-left: auto;
+}
+.readings dt {
+  color: var(--sub);
+}
+#turn-down {
+  margin-block: var(--space-04) var(--space-06);
+}
+#local h3 {
+  color: var(--ink);
+  margin-top: var(--space-04);
+}
+#local a {
+  text-decoration: underline;
+}
+#local strong {
+  overflow-wrap: anywhere;
+}
+#pro-update:not(:empty),
+#alarm:not(:empty) {
+  grid-column: 1/-1;
+  padding-block: var(--space-03);
+  color: var(--amber);
+}
+@media (max-width: 40rem) {
+  #coverage {
+    text-align: left;
+  }
+  .range nav {
+    flex-basis: 100%;
+  }
+}
+#turn-down th:first-child {
+  text-align: left;
+}
+#turn-down tbody th {
+  border-top: var(--rule);
+  position: static;
+  color: var(--ink);
+}
+#turn-down small {
+  font-size: var(--micro);
+}
+#coverage small {
+  margin-left: var(--space-03);
+}
+#coverage time {
+  white-space: normal;
+}
+@media (max-width: 23rem) {
+  #turn-down data {
+    white-space: normal;
+  }
+}
