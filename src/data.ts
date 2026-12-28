@@ -473,6 +473,7 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
     current,
     deltaPercent: price === null ? null : (100 * (price - cap)) / cap,
     prices: settlements.filter((p) => Date.parse(p.start) >= midnight),
+    rollingPrices: settlements.filter((p) => Date.parse(p.start) > periodStart(now) - day),
     fuel: generation(fuel, now),
     constraints: plan.constraints,
     turnDown: turnDown(plan.live, current, now),
@@ -485,7 +486,7 @@ export type Snapshot = Awaited<ReturnType<typeof collect>>;
 export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Database): Promise<Snapshot> {
   const now = Date.now();
   const cache = typeof caches === "undefined" ? null : caches.default;
-  const key = origin + "/api/snapshot?wave=2&minute=" + Math.floor(now / minute);
+  const key = origin + "/api/snapshot?wave=3&minute=" + Math.floor(now / minute);
   const hit = await cache?.match(key).catch(() => undefined);
   if (hit) return hit.json<Snapshot>();
   const result = await collect(now, ctx, db);

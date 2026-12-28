@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { get, mid, setup } from "./feeds.mjs";
+import { database } from "./database.mjs";
+
+const origin = "https://capshock-live.matthewjohnston89.workers.dev";
+const cap = "/ofgem-price-cap-q1-2027";
+const market = "/uk-wholesale-electricity-price-today";
+const wind = "/gb-wind-curtailment-live";
+const regions = [
+  "eastern-england",
+  "east-midlands",
+  "london",
+  "merseyside-and-north-wales",
+  "west-midlands",
+  "north-east-england",
+  "north-west-england",
+  "north-scotland",
+  "south-scotland",
+  "south-east-england",
+  "southern-england",
+  "south-wales",
+  "south-west-england",
+  "yorkshire",
+].map((name) => "/region/" + name);
+const paths = ["/", cap, market, wind, ...regions];
+
+await test("each public page has a unique canonical, social cards, connected structured data and sibling links", async (t) => {
+  setup(t);
+  const titles = new Set();
+  for (const path of paths) {
+    const response = await get(path + "?ref=link");
+    assert.equal(response.status, 200, path);
+    const html = await response.text();
+    const head = html.split("</head>")[0];
+    const url = origin + path;
+    titles.add(head.match(/<title>([^<]+)<\/title>/)[1]);
+    assert.ok(head.includes('rel="canonical" href="' + url + '"'));
+    assert.match(head, /name="description" content="[^"]+"/);
+    for (const tag of [
+      "og:title",
+      "og:description",
+      "og:image",
+      "twitter:card",
+      "twitter:title",
+      "twitter:description",
+      "twitter:image",
+    ])
+      assert.ok(head.includes('"' + tag + '" content="'), path + " " + tag);
+    assert.ok(head.includes('property="og:url" content="' + url + '"'));
+    assert.doesNotMatch(head, /FAQPage|ref=link/);
+    const ld = JSON.parse(head.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)[1]);
+    const nodes = Object.fromEntries(ld["@graph"].map((n) => [n["@type"], n]));
+    for (const type of ["Organization", "WebSite", "WebPage", "Dataset"]) assert.ok(nodes[type], type);
+    assert.equal(nodes.WebPage.url, url);
+    assert.equal(nodes.WebPage.mainEntity["@id"], nodes.Dataset["@id"]);
+    const body = html.split("</head>")[1];
+    for (const other of paths)
+      if (other !== path) assert.ok(body.includes('href="' + other + '"'), path + " missing " + other);
+    if (path !== "/") {
+      assert.doesNotMatch(body, /<script/);
+      assert.match(body, /<h[23]>[^<]+\?<\/h[23]>/);
+      assert.deepEqual(
+        nodes.BreadcrumbList.itemListElement.map((item) => item.item),
+        [origin + "/", ...(regions.includes(path) ? [origin + cap] : []), url],
+      );
+    }
+    if (regions.includes(path)) {
+      assert.match(body, /17:00–17:30 UTC/);
+      assert.match(body, /7\.23/);
+      for (const text of [
+        "0% VAT",
+        "5% VAT",
+        "Oct–Dec 2026",
+        "Ofgem Energy Price Cap Q1 2027",
+        "Elexon BMRS",
+        "NESO Carbon Intensity",
+      ])
+        assert.ok(body.includes(text), text);
+      for (const measurement of nodes.Dataset.variableMeasured)
+        assert.ok(body.includes(measurement.value.toLocaleString("en-GB")), measurement.name);
+    }
+  }
+  assert.equal(titles.size, paths.length);
+  const london = await (await get("/region/london")).text();
+  for (const text of ["33.08", "42.88", "11.14", "30.19", "£2,152", "£446", "£1,706", "UK Power Networks"])
+    assert.ok(london.split("<main")[1].includes(text), text);
+  const invalid = await get("/region/unknown");
+  assert.equal(invalid.status, 404);
+  assert.match(invalid.headers.get("content-type"), /^text\/html/);
+  assert.match(await invalid.text(), /href="\/"/);
+});
+
+await test("crawl files agree with the public directory and latest D1 update", async (t) => {
+  setup(t);
+  const robots = await (await get("/robots.txt")).text();
+  for (const bot of [
+    "*",
+    "Googlebot",
+    "Bingbot",
+    "OAI-SearchBot",
+    "ChatGPT-User",
+    "Claude-SearchBot",
+    "Claude-User",
+    "PerplexityBot",
+    "GPTBot",
+    "ClaudeBot",
+    "Google-Extended",
+  ])
+    assert.ok(robots.includes("User-agent: " + bot + "\nAllow: /\n"), bot);
+  assert.ok(robots.includes("Sitemap: " + origin + "/sitemap.xml"));
+  const index = await (await get("/llms.txt")).text();
+  for (const p of [...paths, "/api/snapshot", "/api/export.json", "/api/export.csv"])
+    assert.ok(index.includes(origin + p), p);
+  for (const source of ["Ofgem", "Elexon BMRS", "NESO"]) assert.ok(index.includes(source));
+  const db = database(t);
+  const sitemap = async () => {
+    const r = await get("/sitemap.xml", { ALERTS: db });
+    assert.match(r.headers.get("content-type"), /xml/);
+    const xml = await r.text();
+    assert.match(xml, /www.sitemaps.org\/schemas\/sitemap\/0.9/);
+    const rows = [...xml.matchAll(/<loc>([^<]+)<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/g)];
+    assert.equal(rows.length, 18);
+    assert.deepEqual(new Set(rows.map((row) => row[1])), new Set(paths.map((p) => origin + p)));
+    return rows.map((row) => row[2]);
+  };
+  assert.ok((await sitemap()).every((s) => Date.parse(s) === Date.now()));
+  const updated = "2026-12-28T17:40:02.001Z";
+  db.prepare(
+    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,'MID',?)",
+  )
+    .bind(updated)
+    .run();
+  assert.ok((await sitemap()).every((s) => s === updated));
+});
+
+await test("live hubs distinguish the retail bill, previous-day negative quotes and zero wind", async (t) => {
+  setup(t, { MID: [{ ...mid, startTime: "2026-12-27T23:30:00Z", price: -25 }, mid], BOALF: [] });
+  const prices = await (await get(market)).text();
+  assert.match(prices, /1 negative half-hour/);
+  assert.match(prices, /-2\.50/);
+  assert.match(prices, /72\.28/);
+  assert.match(prices, /Carbon intensity/);
+  assert.match(prices, /class="band">Low/);
+  const bill = await (await get(cap)).text();
+  for (const value of ["£2,166", "£1,723", "26%", "£443", "32.69"]) assert.ok(bill.includes(value));
+  assert.match(await (await get(wind)).text(), /No wind held back/);
+  const home = await (await get("/")).text();
+  assert.match(home, /Typical gas and electricity bill/);
+  assert.match(home, /Oct–Dec 2026/);
+  assert.match(await (await get("/api/card.svg")).text(), /Wholesale only/);
+});
+
+await test("failed feeds leave prices and wind unavailable and keep regional rates readable", async (t) => {
+  setup(t, { MID: null, BOALF: null, intensity: null, FUELINST: null });
+  for (const path of [cap, market, wind, "/region/london"]) {
+    const html = await (await get(path)).text();
+    assert.match(html, /unavailable/i);
+    assert.doesNotMatch(html, /NaN|Infinity|No wind held back|undefined|0\.00 p\/kWh/);
+  }
+});
+
+await test("rollover hides only the publishing slot for the first minute, never a previous gap", async (t) => {
+  setup(t);
+  const db = database(t);
+  const start = Date.parse("2026-12-28T18:00:00Z");
+  for (let i = 1; i < 48; i++) {
+    const at = new Date(start - i * 1800000).toISOString().replace(".000Z", "Z");
+    db.prepare(
+      "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at,price_gbp_mwh) VALUES (?,?,1,'MID',?,12)",
+    )
+      .bind(at, at.slice(0, 10), at)
+      .run();
+  }
+  const coverage = async () => (await (await get("/", { ALERTS: db })).text()).match(/id="coverage">([^<]*)</)[1];
+  t.mock.timers.tick(15 * 60000 - 1);
+  assert.equal(await coverage(), "47 of 48 prices");
+  t.mock.timers.tick(1);
+  assert.equal(await coverage(), "");
+  t.mock.timers.tick(59999);
+  assert.equal(await coverage(), "");
+  db.prepare("UPDATE settlement_periods SET price_gbp_mwh=NULL WHERE start_time='2026-12-28T17:00:00Z'").run();
+  assert.equal(await coverage(), "46 of 48 prices");
+  db.prepare("UPDATE settlement_periods SET price_gbp_mwh=12 WHERE start_time='2026-12-28T17:00:00Z'").run();
+  t.mock.timers.tick(1);
+  assert.equal(await coverage(), "47 of 48 prices");
+});
+
+await test("only classified wind appears in the rankings and a 1% unknown share triggers a caveat", async (t) => {
+  const ids = ["Wind", "Gas", "Unknown"];
+  const from = "2026-12-28T17:15:00Z",
+    to = "2026-12-28T17:45:00Z";
+  const segments = ids.map((bmUnit) => ({ bmUnit, timeFrom: from, timeTo: to }));
+  const plans = segments.map((row, i) => ({ ...row, levelFrom: [2000, 7901, 99][i], levelTo: [2000, 7901, 99][i] }));
+  setup(t, {
+    BOALF: segments.map((row) => ({
+      ...row,
+      soFlag: true,
+      acceptanceNumber: 1,
+      acceptanceTime: from,
+      levelFrom: 0,
+      levelTo: 0,
+    })),
+    physical: { data: plans },
+    all: [
+      { elexonBmUnit: "Wind", fuelType: "WIND", bmUnitName: "North <Farm>" },
+      { elexonBmUnit: "Gas", fuelType: "CCGT", bmUnitName: "Gas station" },
+    ],
+  });
+  for (const path of ["/", wind]) {
+    const html = await (await get(path)).text();
+    assert.match(html, /2<small> GW<\/small><\/data> of wind held back/);
+    assert.match(html, /Largest wind farm reductions/);
+    assert.match(html, /North &lt;Farm&gt;/);
+    assert.doesNotMatch(html, /Gas station|Known wind|no recorded fuel type/);
+    assert.match(html, /About <data>£72,000<\/data> at wholesale price/);
+  }
+  plans[1].levelFrom = plans[1].levelTo = 7900;
+  plans[2].levelFrom = plans[2].levelTo = 100;
+  const html = await (await get("/")).text();
+  assert.match(html, /no recorded fuel type/);
+  assert.doesNotMatch(html.split("<dialog")[0], /3 instructions/);
+  assert.match(html, /3 instructions, newest first/);
+});

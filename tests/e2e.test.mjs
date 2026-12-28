@@ -35,7 +35,7 @@ await test("instrument, chromeless embed and share card credit the sources", asy
     if (path === "/") {
       assert.match(body, /31.65p–34.44p<small>\/kWh/);
       assert.match(body, /42.88p–67.59p<small>\/day/);
-      assert.match(body, /title="17:00 UTC" data-age>45 min ago/);
+      assert.match(body, /id="status"[^>]*><strong>Live<\/strong>.*Elexon, <time[^>]*>17:00–17:30 UTC/);
       assert.match(body, /17:00–17:30 UTC/);
       assert.match(body, /class="band">Low</);
       assert.match(body, /includes network and other costs/);
@@ -222,6 +222,9 @@ await test("social preview tags and 1200x630 PNG card on / and /embed", async (t
   assert.equal(png.headers.get("content-type"), "image/png");
   assert.match(png.headers.get("cache-control"), /max-age=/);
   const bytes = new Uint8Array(await png.arrayBuffer());
+  assert.ok(Buffer.from(bytes).equals(await readFile(new URL("../src/og.png", import.meta.url))));
+  // Cloudflare serves a matching public asset ahead of the Worker.
+  await assert.rejects(readFile(new URL("../public/og.png", import.meta.url)), { code: "ENOENT" });
   assert.ok(bytes.length > 1000);
   assert.deepEqual(bytes.slice(0, 8), Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
