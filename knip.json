@@ -1,0 +1,4 @@
+{
+  "entry": ["public/app.js", "tests/*.test.mjs"],
+  "project": ["src/**/*.ts", "tests/**/*.mjs", "public/**/*.js", "*.config.ts"]
+}
