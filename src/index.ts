@@ -49,7 +49,7 @@ async function submit(req: Request, env: Env, path: string) {
   const plan = body["plan"];
   if (plan !== "monthly" && plan !== "yearly") return error("Choose monthly or yearly.", 400);
   const key = env.STRIPE_TEST_SECRET_KEY;
-  if (!key?.startsWith("sk_test_")) return error("Stripe test checkout isn't configured. No payment was taken.", 503);
+  if (!key || (!key.startsWith("sk_test_") && !key.startsWith("rk_test_"))) return error("Stripe test checkout isn't configured. No payment was taken.", 503);
   const yearly = plan === "yearly";
   const suffix = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => String.fromCharCode(97 + (n % 26))).join(
     "",
