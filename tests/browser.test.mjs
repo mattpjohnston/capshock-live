@@ -347,3 +347,58 @@ await test("without JavaScript the dashboard exposes its table, regional directo
   await page.getByRole("table").getByText("London", { exact: true }).click();
   assert.match(await page.locator("main").innerText(), /33\.08 p\/kWh/);
 });
+
+await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro return, and reload persistence", async (t) => {
+  const db = database(t);
+  const testKey = "rk_test_" + crypto.randomUUID();
+  const env = { ALERTS: db, STRIPE_TEST_SECRET_KEY: testKey };
+  const { page, errors } = await dashboard(t, env);
+  const sessionId = "cs_test_" + crypto.randomUUID().replaceAll("-", "");
+  const prevFetch = globalThis.fetch;
+  let stripeCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url === "https://api.stripe.com/v1/checkout/sessions") {
+      stripeCalls++;
+      assert.equal(init?.headers?.Authorization, "Bearer " + testKey);
+      return Response.json({ id: sessionId, livemode: false, url: "https://checkout.stripe.com/c/pay/" + sessionId });
+    }
+    return prevFetch(input, init);
+  });
+  await page.route("https://checkout.stripe.com/c/pay/**", (route) => {
+    db.prepare(
+      "INSERT INTO pro_entitlements(stripe_session_id,plan,access_token) VALUES (?,'monthly',lower(hex(randomblob(32))))",
+    )
+      .bind(sessionId)
+      .run();
+    return route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: '<meta http-equiv="refresh" content="0;url=https://capshock.live/?pro_session=' + sessionId + '">',
+    });
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("https://capshock.live/");
+  await page.getByRole("button", { name: "Join alert waitlist", exact: true }).click();
+  await page.getByLabel("Email address").fill("reader@example.org");
+  await page.getByRole("button", { name: "Join waitlist", exact: true }).click();
+  await page.getByText(/on the list/i).waitFor();
+  const saved = db.prepare("SELECT email FROM alert_signups WHERE email = ?").bind("reader@example.org").first();
+  assert.equal(saved?.email, "reader@example.org");
+  const monthlyBtn = page.getByRole("button", { name: "£7/month", exact: true });
+  const yearlyBtn = page.getByRole("button", { name: "£19/year Early Pass", exact: true });
+  assert.ok(await monthlyBtn.isVisible());
+  assert.ok(await yearlyBtn.isVisible());
+  const returned = page.waitForRequest((req) => req.url().includes("pro_session=" + sessionId));
+  await monthlyBtn.click();
+  await returned;
+  await page.waitForURL("https://capshock.live/");
+  assert.equal(stripeCalls, 1);
+  await page.getByRole("button", { name: "Price alerts", exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "Price alerts", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("link", { name: "History CSV", exact: true }).waitFor();
+  await checkAccessibility(page);
+  assert.deepEqual(errors, []);
+});
