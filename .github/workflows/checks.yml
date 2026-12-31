@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -15,10 +15,34 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - uses: pnpm/action-setup@v5
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --only-shell chromium
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          ver="$(pnpm exec playwright --version | awk '{print $NF}')"
+          test -n "$ver"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright headless shell
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-shell-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright headless shell
+        id: playwright-install
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        run: pnpm exec playwright install --only-shell chromium
+      - name: Retry Playwright headless shell install
+        if: steps.playwright-cache.outputs.cache-hit != 'true' && steps.playwright-install.outcome == 'failure'
+        timeout-minutes: 2
+        run: rm -rf "$HOME/.cache/ms-playwright" && pnpm exec playwright install --only-shell chromium
       - run: scripts/project-check --run
