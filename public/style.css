@@ -208,6 +208,15 @@ header h1 {
   font-size: var(--title);
   font-weight: var(--medium);
 }
+header h1 data {
+  font: inherit;
+}
+header h1 small {
+  display: block;
+  font: var(--regular) var(--body)/1.35 var(--sans);
+  white-space: normal;
+  margin-top: var(--space-02);
+}
 nav button:not(.primary) {
   color: var(--sub);
 }
@@ -500,8 +509,16 @@ ul {
   padding: 0;
   list-style: none;
 }
+.mix .source a {
+  display: inline-flex;
+  gap: 0.3em;
+  align-items: center;
+  min-height: var(--target);
+  text-decoration: underline;
+  text-underline-offset: var(--space-02);
+}
 .mix ul {
-  margin-top: var(--space-05);
+  margin-top: var(--space-02);
   display: grid;
   gap: var(--space-04);
 }
@@ -911,7 +928,11 @@ dialog form {
     padding-block: var(--space-05);
   }
 
+  .region .heading {
+    min-height: 0;
+  }
   .quote p {
+    flex-basis: 16ch;
     max-width: none;
     font-size: var(--caption);
   }

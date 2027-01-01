@@ -325,11 +325,12 @@ await test("the first screen explains wholesale and the January rise, with one r
   await page.goto("https://capshock.live/");
   const title = await page.getByRole("heading", { level: 1 }).innerText();
   assert.match(title, /live GB wholesale electricity price/i);
-  assert.match(title, /Ofgem/);
-  assert.match(title, /26%/);
-  assert.match(title, /1 January 2027/);
+  assert.match(
+    title,
+    /17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
+  );
+  assert.match(title, /\.\s+Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%\./);
   const text = await page.getByRole("main").innerText();
-  assert.match(title, /78% below the retail rate/);
   assert.match(text, /Wholesale only/);
   assert.equal(text.match(/32\.69\s*p\/kWh/g)?.length, 1);
   assert.equal(await page.getByRole("button", { name: /waitlist/i }).count(), 1);
@@ -762,6 +763,15 @@ await test("without JavaScript the dashboard exposes its table, regional directo
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("https://capshock.live/");
   assert.ok(await page.locator("#settlements").isVisible());
+  for (const [source, url, stamp] of [
+    [/Elexon BMRS/, "https://bmrs.elexon.co.uk/", "17:40 UTC"],
+    [/NESO/, "https://carbonintensity.org.uk/", "17:00–17:30 UTC"],
+  ]) {
+    const link = page.getByRole("main").getByRole("link", { name: source });
+    assert.ok(await link.isVisible());
+    assert.equal(await link.getAttribute("href"), url);
+    assert.ok((await link.innerText()).includes(stamp));
+  }
   assert.equal(await page.getByRole("button").count(), 0);
   assert.equal(await page.getByRole("link", { name: "share card" }).getAttribute("href"), "/api/card.svg");
   await page.getByRole("link", { name: "regional rates table" }).click();

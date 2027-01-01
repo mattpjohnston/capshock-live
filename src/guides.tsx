@@ -1,6 +1,6 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
-import { day, price, stampDate, sterling } from "./chart.ts";
+import { utcDate, day, price, stampDate, sterling, time } from "./chart.ts";
 import { capExpiry, type Snapshot } from "./data.ts";
 import { bmrs, home, market, neso, retail, type Guide } from "./discovery.ts";
 import { january, regionalCaps, type RegionalCap } from "./rates.ts";
@@ -78,12 +78,13 @@ function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; r
             </p>
           ) : (
             <p>
-              {p.penceKwh < 0 && "The wholesale price is negative. "}
+              On {utcDate(p.start)} during {settlement(p.start)}, the GB wholesale electricity price was{" "}
+              <data>{price(p.penceKwh)} p/kWh</data> or{" "}
               <data>
                 {sterling(p.gbpMwh)}
                 <small>/MWh</small>
-              </data>{" "}
-              on the Great Britain market.
+              </data>
+              .{p.penceKwh < 0 && " The wholesale price is negative."}
             </p>
           )}
           <p class="source">
@@ -114,7 +115,11 @@ function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; r
 
 const placeName = (name: string) => (name.endsWith("Midlands") ? "the " + name : name);
 
-function regionalLead(r: RegionalCap) {
+function regionalRate(r: RegionalCap) {
+  return `In Q1 2027, the capped single-rate Direct Debit price for electricity in ${placeName(r.name)} is ${rate(r.electricityUnitPence)} p/kWh plus a standing charge of ${rate(r.electricityStandingPence)} p/day.`;
+}
+
+function regionalRank(r: RegionalCap) {
   // Choose the rank nearest either end, preferring clear differences to ties after rounding.
   const metrics = ["annualPounds", "electricityStandingPence", "electricityUnitPence", "annualDeltaPounds"] as const;
   const [best] = metrics
@@ -145,8 +150,7 @@ function regionalLead(r: RegionalCap) {
   if (best.key === "electricityStandingPence")
     return (
       <>
-        {r.name} has the {rank} electricity standing charge {among} at <data>{rate(r.electricityStandingPence)}p</data>{" "}
-        a day.
+        {r.name} has the {rank} electricity standing charge {among}.
       </>
     );
   if (best.key === "electricityUnitPence")
@@ -184,8 +188,8 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
       <div>
         <section class="lead">
           <h1>{r.name} energy price cap, January 2027</h1>
+          <p>{regionalRate(r)}</p>
           {s.capExpired && <p class="delay">{capExpiry}</p>}
-          <p>{regionalLead(r)}</p>
           <p class="figure">
             <data>
               {rate(r.electricityUnitPence)}
@@ -193,8 +197,8 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
             </data>
           </p>
           <p>
-            This electricity rate applies to single-rate Direct Debit tariffs from 1 January to 31 March 2027. In
-            Oct–Dec 2026 it was <data>{rate(r.previousElectricityUnitPence)} p/kWh</data>.
+            {regionalRank(r)} In Oct–Dec 2026 the electricity rate was{" "}
+            <data>{rate(r.previousElectricityUnitPence)} p/kWh</data>.
           </p>
           <dl class="readings">
             <div>
@@ -259,11 +263,7 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
         items={[
           [
             "What is the electricity price cap in " + placeName(r.name) + " for Q1 2027?",
-            <>
-              The capped electricity price in {placeName(r.name)} for Direct Debit is {rate(r.electricityUnitPence)}{" "}
-              p/kWh plus a daily standing charge of {rate(r.electricityStandingPence)}p. The standing charge applies
-              even on days when you use no electricity.
-            </>,
+            <>{regionalRate(r)} The standing charge applies even on days when you use no electricity.</>,
           ],
           comparison,
           [
@@ -289,12 +289,12 @@ function CapGuide({ s }: { s: Snapshot }) {
           </data>
         </p>
         <p>
-          The typical gas and electricity bill in Great Britain rises by <data>£443</data> (<data>26%</data>) from{" "}
-          <data>£1,723</data> in Oct–Dec 2026.
+          On 1 January 2027 the typical annual gas and electricity bill in Great Britain rises by <data>£443</data> or{" "}
+          <data>26%</data>, from <data>£1,723</data> in Oct–Dec 2026 to <data>£2,166</data>.
         </p>
         <p>
-          The GB average electricity rate is <data>{s.cap} p/kWh</data> including 0% VAT. Rates apply from 1 January to
-          31 March 2027.
+          The GB average Direct Debit electricity rate is <data>{s.cap} p/kWh</data> including 0% VAT. Rates apply from
+          1 January to 31 March 2027.
         </p>
         <OfgemSources />
       </section>
@@ -405,12 +405,7 @@ function MarketGuide({ s }: { s: Snapshot }) {
           )}
         </section>
       </div>
-      <div class="supply">
-        {raw(mix(s))}
-        <p class="source">
-          <a href={bmrs}>Elexon BMRS</a> and <a href={neso}>NESO Carbon Intensity</a>
-        </p>
-      </div>
+      <div class="supply">{raw(mix(s))}</div>
       <Questions
         items={[
           [
@@ -434,6 +429,12 @@ function WindGuide({ s }: { s: Snapshot }) {
       <section class="lead">
         <h1>GB wind curtailment live</h1>
         <WindReading s={s} />
+        {v?.windMwh === 0 && (
+          <p>
+            On {utcDate(v.from)} during {time(v.from)}–{time(v.to)} UTC, the estimated reduction in GB wind output
+            averaged <data>0 GW</data>.
+          </p>
+        )}
         <WindFarms s={s} />
         <p class="source">
           <a href={bmrs}>Elexon BMRS</a>, BOALF and PN {v && <time datetime={v.to}>{stampDate(v.to)} UTC</time>}
@@ -469,10 +470,7 @@ function WindGuide({ s }: { s: Snapshot }) {
             "Why are wind farms paid to turn down?",
             "When lines cannot carry all the available power, the operator can accept bids to reduce generation on one side of a bottleneck and increase it elsewhere. A payment can compensate a wind farm for lost revenue.",
           ],
-          [
-            "How do MW and GW compare?",
-            "One gigawatt is 1,000 megawatts. The headline and the wind farm table both show average power over the same half-hour.",
-          ],
+          ["How do MW and GW compare?", "One gigawatt is 1,000 megawatts. We report average power over a half-hour."],
         ]}
       />
     </main>
@@ -487,7 +485,7 @@ export function guide(page: Guide, s: Snapshot) {
       {
         title: page.name + " energy price cap Q1 2027, CapShock Live",
         modified: s.at,
-        description: `Electricity in ${placeName(page.name)} costs ${rate(page.electricityUnitPence)} p/kWh on a capped Direct Debit tariff for January to March 2027. Compare gas, standing charges and wholesale prices.`,
+        description: regionalRate(page),
         trail: [home, retail, page],
         readings: [
           ...wholesaleReadings(s),

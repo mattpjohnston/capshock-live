@@ -33,6 +33,13 @@ export function priceSeries(s: Snapshot, range: HistoryRange, archive: Archive |
   const points = [...byTime.values()].toSorted((a, b) => a.start.localeCompare(b.start));
   return { points, start, periods };
 }
+const dateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+export const utcDate = (value: string) => dateFormat.format(Date.parse(value));
 const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 export const day = (value: string) => dayFormat.format(Date.parse(value));
 export const stampDate = (value: string) => day(value) + " " + time(value);

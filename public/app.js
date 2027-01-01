@@ -59,7 +59,7 @@ async function refresh() {
     if (freshness) freshness.textContent = "last recorded";
     statusNode().className = "delayed";
     select("#status strong").textContent = "Stale";
-    for (const stamp of document.querySelectorAll("time[data-age]")) stamp.textContent = stamp.title;
+    select("[data-age]")?.remove();
     select("#offline").textContent = "Refresh failed. Showing the last snapshot. We'll try again in a minute.";
   } finally {
     updating = false;

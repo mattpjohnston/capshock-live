@@ -24,6 +24,7 @@ const regions = [
   "yorkshire",
 ].map((name) => "/region/" + name);
 const paths = ["/", cap, market, wind, ...regions];
+const mainText = (html) => html.split("<main>")[1].replace(/<[^>]+>/g, "");
 
 await test("the published iframe and its structured data identify the canonical dashboard without scripts", async (t) => {
   setup(t);
@@ -202,7 +203,12 @@ await test("live hubs distinguish the retail bill, previous-day negative quotes 
   assert.match(prices, /class="band">Low/);
   const bill = await (await get(cap)).text();
   for (const value of ["£2,166", "£1,723", "26%", "£443", "32.69"]) assert.ok(bill.includes(value));
-  assert.match(await (await get(wind)).text(), /No wind held back/);
+  assert.match(mainText(prices), /28 Dec 2026.*17:00–17:30 UTC.*GB wholesale electricity price was 7\.23 p\/kWh/);
+  assert.match(mainText(bill), /1 January 2027.*typical.*gas and electricity bill.*£443.*26%.*£1,723.*£2,166/);
+  const curtailment = mainText(await (await get(wind)).text());
+  assert.match(curtailment, /No wind held back/);
+  assert.match(curtailment, /28 Dec 2026.*17:15–17:45 UTC.*0 GW\./);
+  assert.doesNotMatch(curtailment, /wind farm table/);
   const home = await (await get("/")).text();
   assert.match(home, /Typical gas and electricity bill/);
   assert.match(home, /Oct–Dec 2026/);
