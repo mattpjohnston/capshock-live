@@ -1,3 +1,4 @@
+export const logo = '<path fill="#f5f6f7" d="M18 0 1 21h12L9 34l23-23H19L25 0Z"/>';
 const paths = {
   share: "M12 15V2m-5 5 5-5 5 5M5 10H3v11h18V10h-2",
   download: "M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5",

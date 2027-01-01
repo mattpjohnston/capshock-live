@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { get, mid, setup } from "./feeds.mjs";
 import { database } from "./database.mjs";
 
@@ -57,6 +58,34 @@ await test("missing articles and regions serve a noindex HTML 404 with recovery 
     assert.match(html, /<main>.*href="\/">live dashboard<\/a>/s);
     for (const region of regions) assert.ok(html.includes('href="' + region + '"'));
   }
+});
+
+await test("each region and live topic shares its own PNG and matching description", async (t) => {
+  setup(t);
+  const contents = new Set();
+  for (const path of [cap, market, wind, ...regions]) {
+    const html = await (await get(path)).text();
+    const image = html.match(/property="og:image" content="([^"]+)"/)[1];
+    const alt = html.match(/property="og:image:alt" content="([^"]+)"/)[1];
+    const file = path === cap ? "/og.png" : "/og" + path + ".png";
+    assert.equal(image, origin + file);
+    assert.ok(html.includes('name="twitter:image" content="' + image + '"'));
+    assert.ok(html.includes('name="twitter:image:alt" content="' + alt + '"'));
+    if (regions.includes(path)) {
+      const name = html.match(/<h1>(.+?) energy price cap/)[1];
+      assert.ok(alt.includes(name), path);
+      const lead = mainText(html).split(/\.\s/)[0];
+      for (const reading of lead.match(/\d+\.\d+ p\/(?:day|kWh)/g)) assert.ok(alt.includes(reading), path);
+    } else if (path === wind) assert.match(alt, /wind curtailment/i);
+    else if (path === market) assert.match(alt, /wholesale electricity/i);
+    else assert.match(alt, /GB average/);
+    const png = path === cap ? Buffer.from(await (await get(file)).arrayBuffer()) : await readFile("public" + file);
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(png.readUInt32BE(16), 1200);
+    assert.equal(png.readUInt32BE(20), 630);
+    contents.add(png.toString("base64"));
+  }
+  assert.equal(contents.size, regions.length + 3);
 });
 
 await test("each public page has a unique canonical, social cards, connected structured data and sibling links", async (t) => {

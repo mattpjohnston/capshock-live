@@ -1,6 +1,6 @@
 import { raw } from "hono/html";
 import { renderToString } from "hono/jsx/dom/server";
-import { credits, documentHtml, logo } from "./site.tsx";
+import { credits, documentHtml } from "./site.tsx";
 import { bmrs, home, neso, origin, pageModified } from "./discovery.ts";
 import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 import { january } from "./rates.ts";
@@ -8,7 +8,7 @@ import { emailPattern, postcodePattern } from "./inputs.ts";
 import { halfHour, iso, minute, periodStart, periods, type HistoryRange, type Archive } from "./archive.ts";
 import { chart, utcDate, price, priceSeries, stampDate, sterling, time } from "./chart.ts";
 import { capExpiry, source, type Snapshot } from "./data.ts";
-import { icon } from "./icons.ts";
+import { icon, logo } from "./icons.ts";
 
 const escape = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
