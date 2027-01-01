@@ -817,6 +817,44 @@ await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro ret
   assert.deepEqual(errors, []);
 });
 
+await test("iPhone controls stay at least 16px on the dashboard and in every dialog after rotation", async (t) => {
+  const { page } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  const viewport = await page.locator('meta[name="viewport"]').getAttribute("content");
+  assert.doesNotMatch(viewport, /maximum-scale|user-scalable\s*=\s*(?:no|0)/i);
+  const small = [];
+  for (const width of [390, 844]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 390 });
+    const postcode = page.getByLabel(/Enter your GB postcode/);
+    await postcode.focus();
+    assert.ok(await postcode.isVisible());
+    for (const action of [
+      null,
+      "Export",
+      "Join alert waitlist",
+      "Share card",
+      "About the price cap",
+      "View technical log",
+    ]) {
+      if (action) await page.getByRole("button", { name: action, exact: true }).click();
+      const scope = action ? page.getByRole("dialog") : page;
+      const controls = scope.locator(":is(input, select, textarea, button):visible");
+      const sizes = await controls.evaluateAll((nodes) =>
+        nodes.map((el) => [
+          el.id || el.name || el.ariaLabel || el.textContent.trim(),
+          parseFloat(getComputedStyle(el).fontSize),
+        ]),
+      );
+      assert.ok(sizes.length, action);
+      if (action === "Export") assert.ok(await scope.getByLabel("Live iframe").isVisible());
+      for (const [name, size] of sizes)
+        if (size < 16) small.push(`${width}px ${action ?? "dashboard"} ${name} = ${size}px`);
+      if (action) await page.keyboard.press("Escape");
+    }
+  }
+  assert.deepEqual(small, []);
+});
+
 await test("the headline leads the page, controls fit a fingertip and doubled text reflows", async (t) => {
   const { page } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london });
   await page.goto("https://capshock.live/?postcode=SW1A");

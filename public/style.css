@@ -104,6 +104,7 @@ p {
 button,
 .button,
 input,
+select,
 textarea,
 a {
   color: inherit;
@@ -119,7 +120,9 @@ a {
 button,
 .button,
 input,
+select,
 textarea {
+  font-size: max(16px, var(--control));
   border: 0;
   border-radius: var(--radius);
 }
@@ -294,7 +297,6 @@ small {
   gap: var(--space-01);
 }
 .switch button {
-  font-size: var(--caption);
   color: var(--sub);
 }
 .switch button[aria-pressed="true"] {
@@ -529,7 +531,6 @@ td {
   background: var(--bar);
 }
 .link {
-  font-size: var(--caption);
   color: var(--sub);
   text-decoration: underline;
   text-underline-offset: var(--space-02);
@@ -662,7 +663,6 @@ textarea {
   min-height: var(--target);
   min-width: 0;
   width: 100%;
-  font-size: var(--control);
 }
 input::placeholder {
   color: var(--muted);
@@ -778,7 +778,6 @@ dialog textarea {
   margin-top: var(--space-03);
 }
 dialog textarea {
-  font-size: var(--caption);
   line-height: 1.5;
   overflow-wrap: anywhere;
   resize: vertical;
@@ -906,7 +905,6 @@ dialog form {
   nav .primary {
     margin: 0;
     padding-inline: var(--space-04);
-    font-size: var(--caption);
   }
   section,
   #farms:not(:empty) {
@@ -968,7 +966,6 @@ dialog form {
     margin-right: calc(-1 * var(--space-03));
   }
   .cap,
-  .link,
   .scroll table,
   .reductions,
   .pulse small {
@@ -983,9 +980,6 @@ dialog form {
   header nav,
   footer div {
     flex-wrap: wrap;
-  }
-  input {
-    font-size: max(16px, var(--control));
   }
 }
 @container (width < 20rem) {
