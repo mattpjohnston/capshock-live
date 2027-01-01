@@ -6,7 +6,7 @@ import { bmrs, home, market, neso, retail, type Guide } from "./discovery.ts";
 import { january, regionalCaps, type RegionalCap } from "./rates.ts";
 import { documentHtml } from "./site.tsx";
 import { coverageHint, mix, settlement, wholesaleReadings } from "./view.ts";
-import { WindReading, windSummary } from "./wind.tsx";
+import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 
 const pounds = (amount: number) => "£" + amount.toLocaleString("en-GB");
 const rate = (pence: number) => pence.toFixed(2);
@@ -26,7 +26,7 @@ function Questions({ items }: { items: [string, Child][] }) {
 }
 
 const comparison: [string, Child] = [
-  "Why is the retail price cap higher than the UK wholesale electricity price?",
+  "Why can the retail price cap differ from the wholesale electricity price?",
   <>
     Suppliers buy electricity over time. A household unit rate also covers network charges, policy costs and supplier
     costs. A single wholesale price can rise above the retail rate. The gap does not measure savings.
@@ -49,8 +49,10 @@ function OfgemSources() {
     </p>
   );
 }
-function Wholesale({ s, lead = false }: { s: Snapshot; lead?: boolean }) {
+function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; region?: RegionalCap }) {
   const p = s.current;
+  const cap = region?.electricityUnitPence ?? s.cap;
+  const gap = p && region ? Math.round((p.penceKwh - cap) * 1000) / 1000 : null;
   return (
     <section class={lead ? "lead" : "context"}>
       {lead ? <h1>UK wholesale electricity price today</h1> : <h2>GB wholesale electricity</h2>}
@@ -62,13 +64,27 @@ function Wholesale({ s, lead = false }: { s: Snapshot; lead?: boolean }) {
               <small> p/kWh</small>
             </data>
           </p>
-          <p>
-            <data>
-              £{price(p.gbpMwh)}
-              <small>/MWh</small>
-            </data>{" "}
-            on the Great Britain market.
-          </p>
+          {region && gap !== null ? (
+            <p>
+              {gap === 0 ? (
+                "Wholesale matches"
+              ) : (
+                <>
+                  Wholesale is <data>{Math.abs(gap) < 0.005 ? "<0.01" : price(Math.abs(gap))} p/kWh</data>{" "}
+                  {gap < 0 ? "below" : "above"}
+                </>
+              )}{" "}
+              the January electricity rate of <data>{rate(cap)} p/kWh</data> in {placeName(region.name)}.
+            </p>
+          ) : (
+            <p>
+              <data>
+                £{price(p.gbpMwh)}
+                <small>/MWh</small>
+              </data>{" "}
+              on the Great Britain market.
+            </p>
+          )}
           <p class="source">
             <a href={bmrs}>Elexon BMRS</a>,{" "}
             <time datetime={p.start}>
@@ -81,12 +97,81 @@ function Wholesale({ s, lead = false }: { s: Snapshot; lead?: boolean }) {
           GB wholesale price unavailable from <a href={bmrs}>Elexon BMRS</a>.
         </p>
       )}
-      <p>
-        Wholesale only. The January retail cap of <data>{s.cap} p/kWh</data> is the GB average for electricity and
-        includes network and other costs.
-      </p>
+      {region ? (
+        <p>The retail rate includes network and other costs.</p>
+      ) : (
+        <p>
+          Wholesale only. The January retail cap of <data>{s.cap} p/kWh</data> is the GB average for electricity and
+          includes network and other costs.
+        </p>
+      )}
     </section>
   );
+}
+
+const placeName = (name: string) => (name.endsWith("Midlands") ? "the " + name : name);
+
+function regionalLead(r: RegionalCap) {
+  // Choose the rank nearest either end, preferring clear differences to ties after rounding.
+  const metrics = ["annualPounds", "electricityStandingPence", "electricityUnitPence", "annualDeltaPounds"] as const;
+  const [best] = metrics
+    .map((key) => {
+      const lower = regionalCaps.filter((area) => area[key] < r[key]).length;
+      const higher = regionalCaps.filter((area) => area[key] > r[key]).length;
+      return {
+        key,
+        low: lower < higher,
+        ahead: Math.min(lower, higher),
+        tied: lower + higher + 1 < regionalCaps.length,
+      };
+    })
+    .toSorted((a, b) => Number(a.tied) - Number(b.tied) || a.ahead - b.ahead);
+  if (!best) return null;
+  const ordinal = ["", "second ", "third ", "fourth ", "fifth ", "sixth ", "seventh "][best.ahead];
+  const position = (best.tied ? "joint " : "") + ordinal;
+  const rank = position + (best.low ? "lowest" : "highest");
+  const where = placeName(r.name);
+  const among = "among the " + regionalCaps.length + " GB regions";
+  if (best.key === "annualPounds")
+    return (
+      <>
+        The typical gas and electricity bill in {where} is <data>{pounds(r.annualPounds)}</data> a year, the {rank}{" "}
+        {among}.
+      </>
+    );
+  if (best.key === "electricityStandingPence")
+    return (
+      <>
+        {r.name} has the {rank} electricity standing charge {among} at <data>{rate(r.electricityStandingPence)}p</data>{" "}
+        a day.
+      </>
+    );
+  if (best.key === "electricityUnitPence")
+    return (
+      <>
+        The January electricity rate in {where} is the {rank} {among}.
+      </>
+    );
+  return (
+    <>
+      The typical gas and electricity bill in {where} rises by <data>{pounds(r.annualDeltaPounds)}</data> a year, the{" "}
+      {position}
+      {best.low ? "smallest" : "largest"} increase {among}.
+    </>
+  );
+}
+
+function zeroForecast(generation: Snapshot["regions"][number]["mix"]) {
+  const fuels = generation.filter((part) => part.percent > 0).toSorted((a, b) => b.percent - a.percent);
+  if (fuels.length && fuels.every((part) => ["wind", "solar", "hydro", "nuclear"].includes(part.fuel))) {
+    const shares = fuels.map((part) => part.percent + "% " + part.fuel);
+    return (
+      " NESO forecasts " +
+      new Intl.ListFormat("en-GB").format(shares) +
+      " for this half-hour. It counts no direct CO₂ emissions from these sources."
+    );
+  }
+  return " NESO forecasts very low emissions for this half-hour. The value rounds to zero grams per kWh.";
 }
 
 function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
@@ -95,14 +180,18 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
     <main>
       <div>
         <section class="lead">
-          <h1>{r.name} energy price cap</h1>
+          <h1>{r.name} energy price cap, January 2027</h1>
+          <p>{regionalLead(r)}</p>
           <p class="figure">
             <data>
               {rate(r.electricityUnitPence)}
               <small> p/kWh</small>
             </data>
           </p>
-          <p>Electricity on a single-rate Direct Debit tariff, 1 January to 31 March 2027.</p>
+          <p>
+            This electricity rate applies to single-rate Direct Debit tariffs from 1 January to 31 March 2027. In
+            Oct–Dec 2026 it was <data>{rate(r.previousElectricityUnitPence)} p/kWh</data>.
+          </p>
           <dl class="readings">
             <div>
               <dt>Electricity standing charge</dt>
@@ -130,19 +219,23 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
             2026.
           </p>
           <p>
-            {r.operator} is the electricity distribution network operator for {r.name}.
+            <span>
+              <a href="/#postcode">Look up your postcode</a> or{" "}
+            </span>
+            <a href={retail.path + "#compare"}>compare all 14 regions</a>.
           </p>
           <OfgemSources />
         </section>
       </div>
       <div>
-        <Wholesale s={s} />
+        <Wholesale s={s} region={r} />
         <section>
           <h2>Regional carbon intensity</h2>
           {area ? (
             <>
               <p>
                 The {r.name} forecast is <data>{area.forecast} gCO₂/kWh</data>.
+                {area.forecast === 0 && zeroForecast(area.mix)}
               </p>
               <p class="source">
                 <a href={neso}>NESO Carbon Intensity</a>,{" "}
@@ -161,16 +254,16 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
       <Questions
         items={[
           [
-            "What is the electricity price cap in " + r.name + " for Q1 2027?",
+            "What is the electricity price cap in " + placeName(r.name) + " for Q1 2027?",
             <>
-              The capped electricity price in {r.name} for Direct Debit is {rate(r.electricityUnitPence)} p/kWh plus a
-              daily standing charge of {rate(r.electricityStandingPence)}p. The standing charge applies even on days
-              when you use no electricity.
+              The capped electricity price in {placeName(r.name)} for Direct Debit is {rate(r.electricityUnitPence)}{" "}
+              p/kWh plus a daily standing charge of {rate(r.electricityStandingPence)}p. The standing charge applies
+              even on days when you use no electricity.
             </>,
           ],
           comparison,
           [
-            "Who operates the electricity network in " + r.name + "?",
+            "Who operates the electricity network in " + placeName(r.name) + "?",
             r.operator +
               " operates the local electricity network. The network operator maintains cables and substations. Your supplier handles your tariff and bill.",
           ],
@@ -340,6 +433,7 @@ function WindGuide({ s }: { s: Snapshot }) {
       <section class="lead">
         <h1>GB wind curtailment live</h1>
         <WindReading s={s} />
+        <WindFarms s={s} />
         <p class="source">
           <a href={bmrs}>Elexon BMRS</a>, BOALF and PN{" "}
           {v && (
@@ -357,9 +451,14 @@ function WindGuide({ s }: { s: Snapshot }) {
           flagged for system constraints. We average reductions over 30 minutes.
         </p>
         <p>
+          We estimate available wind by adding the average reduction to the latest recorded wind output. The percentage
+          shows how much of that total the grid operator held back.
+        </p>
+        <p>
           {v?.benchmarkAt && v.benchmarkGbpMwh !== null ? (
             <>
-              We value the energy held back at <data>£{price(v.benchmarkGbpMwh)}/MWh</data>, the Elexon market price for{" "}
+              We estimate the hourly value by multiplying the average reduction in MW by{" "}
+              <data>£{price(v.benchmarkGbpMwh)}/MWh</data>, the Elexon market price for{" "}
               <time datetime={v.benchmarkAt}>{settlement(v.benchmarkAt)}</time>.{" "}
             </>
           ) : (
@@ -391,11 +490,13 @@ export function guide(page: Guide, s: Snapshot) {
     return documentHtml(
       {
         title: page.name + " energy price cap Q1 2027, CapShock Live",
-        description: `Electricity in ${page.name} costs ${rate(page.electricityUnitPence)} p/kWh on a capped Direct Debit tariff for January to March 2027. Compare gas, standing charges and wholesale prices.`,
+        modified: s.at,
+        description: `Electricity in ${placeName(page.name)} costs ${rate(page.electricityUnitPence)} p/kWh on a capped Direct Debit tariff for January to March 2027. Compare gas, standing charges and wholesale prices.`,
         trail: [home, retail, page],
         readings: [
           ...wholesaleReadings(s),
           { name: "Electricity", value: page.electricityUnitPence, unitText: "p/kWh" },
+          { name: "Electricity, Oct–Dec 2026", value: page.previousElectricityUnitPence, unitText: "p/kWh" },
           { name: "Electricity standing charge", value: page.electricityStandingPence, unitText: "p/day" },
           { name: "Gas", value: page.gasUnitPence, unitText: "p/kWh" },
           { name: "Gas standing charge", value: page.gasStandingPence, unitText: "p/day" },
@@ -410,6 +511,7 @@ export function guide(page: Guide, s: Snapshot) {
     return documentHtml(
       {
         title,
+        modified: s.at,
         trail,
         description:
           "Compare capped electricity and gas rates in all 14 GB regions from January to March 2027. The typical annual bill rises 26% to £2,166.",
@@ -425,6 +527,8 @@ export function guide(page: Guide, s: Snapshot) {
     return documentHtml(
       {
         title,
+        modified: s.at,
+        coverage: s.rollingPrices[0] ? s.rollingPrices[0].start + "/" + s.at : s.at,
         trail,
         description:
           "Check the latest GB wholesale electricity price, negative half-hours, fuel mix and carbon intensity.",
@@ -432,20 +536,22 @@ export function guide(page: Guide, s: Snapshot) {
       },
       <MarketGuide s={s} />,
     );
-  const { gw, partial } = windSummary(s);
+  const { roundedGw, partial } = windSummary(s);
   return documentHtml(
     {
       title,
+      modified: s.at,
+      coverage: s.turnDown ? s.turnDown.from + "/" + s.turnDown.to : s.at,
       trail,
       description:
         "See how much wind power the GB grid operator held back over the last 30 minutes, with an estimate at wholesale price.",
       readings:
-        gw === null || (gw > 0 && gw < 0.001)
+        roundedGw === null
           ? []
           : [
               {
                 name: partial ? "Identified wind power held back, partial average" : "Average wind power held back",
-                value: Number(gw.toFixed(3)),
+                value: roundedGw,
                 unitText: "GW",
               },
             ],

@@ -2,7 +2,7 @@ import { raw } from "hono/html";
 import { renderToString } from "hono/jsx/dom/server";
 import { credits, documentHtml, logo } from "./site.tsx";
 import { home } from "./discovery.ts";
-import { WindReading } from "./wind.tsx";
+import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 import { january } from "./rates.ts";
 import { emailPattern, postcodePattern } from "./inputs.ts";
 import { halfHour, iso, minute, periodStart, periods, type HistoryRange, type history } from "./archive.ts";
@@ -87,7 +87,25 @@ export function coverageHint(at: string, latest: string | undefined, count: numb
 type Archive = Awaited<ReturnType<typeof history>>;
 
 const spanStamp = (value: string) => value.slice(0, 10) + " " + time(value);
-function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed: boolean, pro: boolean) {
+function priceStatus(s: Snapshot) {
+  if (!s.current) return "Unavailable";
+  return Date.parse(s.at) - Date.parse(s.current.start) >= 2 * halfHour ? "Delayed" : "Live";
+}
+
+function headline(s: Snapshot) {
+  const delta = s.deltaPercent;
+  if (delta === null)
+    return "The live GB wholesale electricity price is unavailable. Ofgem’s price cap rose 26% on 1 January 2027.";
+  const gap = Math.round(Math.abs(delta));
+  const comparison =
+    gap === 0
+      ? "close to"
+      : `<strong class="${delta < 0 ? "below" : "above"}">${gap}% ${delta < 0 ? "below" : "above"}</strong>`;
+  const when = priceStatus(s) === "Live" ? "live" : "last recorded";
+  return `The <span>${when}</span> GB wholesale electricity price is ${comparison} the retail rate after Ofgem’s 26% price cap rise on 1 January 2027.`;
+}
+
+function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed: boolean) {
   const fallback = range === "24h" && !archive?.points.length;
   const series: Series = fallback
     ? today(s)
@@ -107,7 +125,7 @@ function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed:
                 ],
           ) ?? [],
       };
-  const delayed = s.current && Date.parse(s.at) - Date.parse(s.current.start) >= 2 * halfHour;
+  const status = priceStatus(s);
   const expected = fallback ? 1 + (periodStart(Date.parse(s.at)) - series.start) / halfHour : series.periods;
   const coverage =
     !archive && !fallback
@@ -125,8 +143,8 @@ function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed:
   return `<section class="prices"><div class="heading"><h2>GB wholesale price</h2>
     <div class="switch"><button aria-label="Price chart" aria-pressed="true" data-view="graph">Chart</button><button aria-label="Price table" aria-pressed="false" data-view="table">Table</button></div></div>
     <div id="quote"><div class="quote"><data>${price(s.price)}<small>p/kWh</small></data>
-      <p>${s.price === null ? "Current price unavailable." : s.price < 0 ? "<strong>Negative wholesale price</strong>" : "Wholesale only."} The January retail cap of <data>${s.cap}<small> p/kWh</small></data> includes network and other costs.</p></div>
-      <div id="status" class="${delayed ? "delayed" : ""}" data-at="${s.at}"><strong>${delayed ? "Delayed" : s.current ? "Live" : "Unavailable"}</strong><span class="source">Elexon, ${s.current ? `<time datetime="${s.current.start}" title="${stamp(s.current.start, s)}">${s.current.start.slice(0, 10) === s.at.slice(0, 10) ? "" : "Yesterday "}${settlement(s.current.start)}</time>` : "unavailable"}</span></div></div>
+      <p>${s.price === null ? "Current price unavailable." : s.price < 0 ? "<strong>Negative wholesale price</strong>." : "Wholesale only."} The January retail rate includes network and other costs.</p></div>
+      <div id="status" class="${status === "Delayed" ? "delayed" : ""}" data-at="${s.at}"><strong>${status}</strong><span class="source">Elexon, ${s.current ? `<time datetime="${s.current.start}" title="${stamp(s.current.start, s)}">${s.current.start.slice(0, 10) === s.at.slice(0, 10) ? "" : "Yesterday "}${settlement(s.current.start)}</time>` : "unavailable"}</span></div></div>
     <div id="offline" role="status"></div>
     <div class="range"><nav aria-label="Price range">${Object.keys(periods)
       .map((r) => `<a href="?range=${r}"${r === range ? ' aria-current="page"' : ""}>${r}</a>`)
@@ -134,8 +152,8 @@ function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed:
     <div id="coverage">${coverage}</div></div>
     <div class="graph">${chart(s, false, series)}</div>
     <div class="table" tabindex="0"><table aria-label="Elexon BMRS wholesale settlements"><caption id="row-count">${series.points.length} ${series.points.length === 1 ? "half-hour" : "half-hours"}, newest first</caption><thead><tr><th>Time UTC</th><th>£/MWh</th><th>p/kWh</th></tr></thead><tbody id="settlements">${rows || '<tr><td colspan="3">No prices in this range</td></tr>'}</tbody></table></div>
-    <div id="negative">${negatives.length ? `<span>${negatives.length} negative ${negatives.length === 1 ? "half-hour" : "half-hours"}, low of <data>${low}<small> p/kWh</small></data></span>${embed ? "" : `<button class="link" data-open="alerts">${pro ? "Set alert" : "Alert waitlist"}</button>`}` : ""}</div>
-    <div class="cap"><span>Typical gas and electricity bill <data>£2,166<small>/yr</small></data>, up <data>26<small>%</small></data> from <data>£1,723</data> in Oct–Dec 2026</span>
+    <div id="negative">${negatives.length ? `<span>${negatives.length} negative ${negatives.length === 1 ? "half-hour" : "half-hours"}, low of <data>${low}<small> p/kWh</small></data></span>` : ""}</div>
+    <div class="cap"><span>Typical gas and electricity bill <data>£2,166<small>/yr</small></data>, up <data>${embed ? "26<small>%</small>" : "£443"}</data> from <data>£1,723</data> in Oct–Dec 2026</span>
     <div class="secondary"><button data-open="about">About the price cap ${icon("info")}</button>${embed ? "" : shareButtons}</div></div>
   </section>`;
 }
@@ -196,9 +214,9 @@ export function page(
     <main>
     ${embed ? '<h1 class="sr">GB electricity grid</h1>' : ""}
     ${embed ? "" : '<noscript><p>Open the <a href="/ofgem-price-cap-q1-2027">regional rates table</a> or download the <a href="/api/card.svg">share card</a>, <a href="/api/export.csv">CSV</a> or <a href="/api/export.json">JSON</a>.</p></noscript>'}
-    <div class="market">${curve(s, range, archive, embed, threshold !== undefined)}${constraints(s)}</div>
-    <div class="generation">${embed ? "" : region()}${mix(s)}</div></main>
-    ${dialog("about", "What the cap means", `<p>Ofgem's average Direct Debit electricity rate for January to March 2027 is ${s.cap}p/kWh. The typical annual gas and electricity bill rises £443 from £1,723 to £2,166, up 26%. Wholesale energy accounts for about £1,216 of that bill, or 56%.</p><p>The chart compares this retail rate with the half-hourly APXMIDP wholesale price from Elexon BMRS. The gap does not measure household savings. Retail prices include network costs, tax and other charges.</p><p>NESO Carbon Intensity rates the grid for each half-hour. We count positive generation and imports. To estimate power held back, we compare Elexon’s accepted instructions (BOALF) with generators’ notified output plans (PN). We count reductions for wind units with a system operator flag. The wholesale estimate values that energy at the latest market price. Actual payments can differ.</p><p>Times show the start of each settlement period in UTC.</p><a href="${source}">Ofgem unit rates ${icon("diagonal")}</a>`)}
+    <div class="market">${curve(s, range, archive, embed)}<div id="farms">${renderToString(WindFarms({ s }))}</div></div>
+    <div class="generation"><div>${embed ? "" : region()}${constraints(s)}</div>${mix(s)}</div></main>
+    ${dialog("about", "What the cap means", `<p>Ofgem's average Direct Debit electricity rate for January to March 2027 is ${s.cap}p/kWh. The typical gas and electricity bill rises £443 a year from £1,723 to £2,166, up 26%. Wholesale energy accounts for about £1,216 of that bill, or 56%.</p><p>The chart compares this retail rate with the half-hourly APXMIDP wholesale price from Elexon BMRS. The gap does not measure household savings. Retail prices include network costs, tax and other charges.</p><p>NESO Carbon Intensity rates the grid for each half-hour. We count positive generation and imports. To estimate power held back, we compare Elexon’s accepted instructions (BOALF) with generators’ notified output plans (PN). We count reductions for wind units with a system operator flag. We estimate available wind by adding the average reduction to the latest wind output. The hourly value uses the latest wholesale price. Actual payments can differ.</p><p>Times show the start of each settlement period in UTC.</p><a href="${source}">Ofgem unit rates ${icon("diagonal")}</a>`)}
     ${dialog("actions", "Technical log", technicalLog(s))}
     ${embed ? "" : tools(live, threshold, range)}`;
   return documentHtml(
@@ -206,6 +224,7 @@ export function page(
       title: embed ? "GB electricity grid" : "CapShock Live, GB wholesale electricity and fuel mix",
       description:
         "Follow half-hourly GB wholesale electricity prices, the January 2027 Ofgem cap, generation and grid bottlenecks.",
+      modified: s.at,
       trail: [home],
       readings: [{ name: "January 2027 electricity cap", value: s.cap, unitText: "p/kWh" }, ...wholesaleReadings(s)],
     },
@@ -213,7 +232,10 @@ export function page(
     embed
       ? { embed }
       : {
-          actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Join alert waitlist" : "Price alerts"}</button>`,
+          dashboard: {
+            headline: headline(s),
+            actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Join alert waitlist" : "Price alerts"}</button>`,
+          },
         },
   );
 }
@@ -230,33 +252,35 @@ export function wholesaleReadings(s: Snapshot) {
     : [];
 }
 export function card(s: Snapshot) {
+  const wind = windSummary(s);
+  const quote = price(s.price);
   const facts = [
-    ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", s.fuel?.time],
+    ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", stamp(s.fuel?.time, s)],
     [
-      "Grid instructions",
-      s.constraints ? `${s.constraints.length} in 30 min` : "—",
-      "Elexon BMRS",
-      s.constraints?.length === 0 ? s.at : s.constraints?.[0]?.time,
+      "Wind held back",
+      wind.gw === null ? "—" : `${escape(wind.display)} GW`,
+      wind.partial && wind.gw !== null ? "Elexon, partial" : "Elexon BMRS",
+      s.turnDown ? time(s.turnDown.from) + "–" + time(s.turnDown.to) + " UTC" : "Unavailable",
     ],
-    ["Carbon", s.carbon ? `${s.carbon.actual} gCO₂/kWh` : "—", "NESO Carbon Intensity", s.carbon?.time],
+    ["Carbon", s.carbon ? `${s.carbon.actual} gCO₂/kWh` : "—", "NESO Carbon Intensity", stamp(s.carbon?.time, s)],
   ] as const;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
     <rect width="1200" height="675" fill="#090c11"/><g fill="#f5f6f7" font-family="Instrument Sans,Arial,sans-serif">
     <g transform="translate(67 39)">${logo}</g><text x="110" y="67" font-size="32" font-weight="bold">CapShock Live</text>
     <text x="1125" y="66" font-family="Paper Mono,monospace" font-size="22" fill="#b2b7ba" text-anchor="end">${date(s)}  ${time(s.at)} UTC</text>
     <g font-family="Paper Mono,monospace">
-    <text x="65" y="161" font-size="64" font-weight="500">${price(s.price)}<tspan font-size="24" font-weight="400"> p/kWh</tspan></text>
+    <text x="64" y="160"><tspan font-size="${Math.min(64, Math.floor(300 / quote.length))}" font-weight="500">${quote}<tspan font-size="24" font-weight="400"> p/kWh</tspan></tspan><tspan dx="24" font-size="26" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
     <text x="70" y="201" font-size="22" fill="#b2b7ba">${s.price === null ? "Price unavailable" : s.price < 0 ? "Negative price" : "GB electricity"}</text>
     ${facts
       .map(
-        ([label, value, provider, at], i) => `<g transform="translate(${604 + i * 260} 0)" text-anchor="end">
+        ([label, value, provider, at], i) => `<g transform="translate(${672 + i * 224} 0)" text-anchor="end">
       <text y="108" font-size="18" font-family="Instrument Sans,Arial,sans-serif">${label}</text>
       <text y="144" font-size="24" font-weight="500">${value}</text><g font-size="16" fill="#b2b7ba">
-      <text y="173">${provider}</text><text y="197">${stamp(at, s)}</text></g></g>`,
+      <text y="173">${provider}</text><text y="197">${at}</text></g></g>`,
       )
       .join("")}
     ${chart(s, true)}
-    <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Wholesale only. Elexon BMRS    ${s.current ? settlement(s.current.start) : "Unavailable"}</text><text x="70" y="508" font-size="18">00:00 UTC</text><text x="1125" y="508" text-anchor="end" font-size="18">24:00 UTC</text></g>
+    <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start) : "Unavailable"}</text><text x="70" y="508" font-size="18">00:00 UTC</text><text x="1125" y="508" text-anchor="end" font-size="18">24:00 UTC</text></g>
     <text x="1125" y="616" font-size="28" text-anchor="end">capshock.live</text>
     ${credits.map((c, i) => `<text x="70" y="${562 + i * 30}" font-size="18" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
 }

@@ -24,6 +24,7 @@ async function refresh() {
       "quote",
       "mix",
       "bottlenecks",
+      "farms",
       "log-summary",
       "log-end",
       "records",
@@ -44,6 +45,7 @@ async function refresh() {
     select("#offline").textContent = "";
     const alarm = select("#alarm");
     if (alarm) {
+      select("#headline").replaceWith(doc.getElementById("headline"));
       const next = doc.querySelector("#alarm");
       alarm.dataset.price = next.dataset.price;
       alarm.dataset.below = next.dataset.below;
@@ -52,6 +54,8 @@ async function refresh() {
     lastCheck = Date.now();
   } catch {
     if (select("#alarm")) select("#alarm").textContent = "";
+    const freshness = select("#headline span");
+    if (freshness) freshness.textContent = "last recorded";
     statusNode().className = "delayed";
     select("#status strong").textContent = "Stale";
     for (const stamp of document.querySelectorAll("time[data-age]")) stamp.textContent = stamp.title;
@@ -183,7 +187,7 @@ async function showArea(submitted) {
     rate("Electricity standing charge", cap.electricityStandingPence.toFixed(2), " p/day");
     rate("Gas", cap.gasUnitPence.toFixed(2), " p/kWh");
     rate("Gas standing charge", cap.gasStandingPence.toFixed(2), " p/day");
-    rate("Typical dual fuel", "£" + cap.annualPounds.toLocaleString("en-GB"), "/yr");
+    rate("Typical gas and electricity bill", "£" + cap.annualPounds.toLocaleString("en-GB"), "/yr");
     rate("Change since Oct 2026", "+£" + cap.annualDeltaPounds, "/yr");
     const operator = document.createElement("span");
     operator.textContent =
@@ -191,7 +195,10 @@ async function showArea(submitted) {
     const heading = document.createElement("h3");
     heading.textContent = "January to March 2027, Direct Debit";
     select("#spread").hidden = true;
-    out.replaceChildren(title, operator, heading, source, rates);
+    const guide = document.createElement("a");
+    guide.href = cap.path;
+    guide.textContent = "See the " + data.name + " price cap";
+    out.replaceChildren(title, operator, heading, source, rates, guide);
     if (!data.time || data.forecast === null) {
       const note = document.createElement("p");
       note.textContent = "NESO forecast unavailable. A postcode can cross network boundaries.";

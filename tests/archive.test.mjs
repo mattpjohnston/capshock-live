@@ -189,11 +189,12 @@ await test("a flat accepted instruction holds 47.5 MWh of wind below plan for 30
     { unit: ramp.bmUnit, name: "Viking Energy wind farm unit 1", fuel: "WIND", averageMw: 95, mwh: 47.5 },
   ]);
   const page = await (await get("/")).text();
-  assert.match(page, /Viking Energy wind farm unit 1/);
-  assert.match(page, /0\.095<small> GW<\/small><\/data> of wind held back/);
+  assert.match(page, /Viking Energy<\/th>/);
+  assert.doesNotMatch(page, /Viking Energy wind farm unit 1/);
+  assert.match(page, /0\.1<small> GW<\/small><\/data> of wind held back/);
   assert.match(page, /95<small> MW/);
-  assert.match(page, /£3,433<\/data>/);
-  assert.doesNotMatch(page, /£\/hr|£3,433\.30/);
+  assert.match(page, /£6,867\/hr<\/data>/);
+  assert.doesNotMatch(page, /£3,433|£6,866\.60/);
   const csv = await (await get("/api/export.csv")).text();
   assert.match(csv, /curtailment_mwh,curtailment_gbp,benchmark_time_utc/);
   assert.match(

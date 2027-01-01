@@ -89,9 +89,14 @@ export default {
         return error("Sitemap temporarily unavailable.", 503);
       }
     }
-    const route = guides.get(path);
+    const regionPath = /^\/region(?:\/|$)/i.test(path);
+    const route = guides.get(regionPath ? path.toLowerCase().replace(/\/$/, "") : path);
+    if (route && route.path !== path) {
+      url.pathname = route.path;
+      return Response.redirect(url.href, 301);
+    }
     if (route) return html(guide(route, await snapshot(url.origin, ctx, env.ALERTS)));
-    if (path.startsWith("/region/") || path === "/region") return html(notFound(), false, 404);
+    if (regionPath) return html(notFound(), false, 404);
     const range = url.searchParams.get("range") ?? "24h";
     if (range !== "24h" && range !== "7d" && range !== "30d") return error("Choose 24h, 7d or 30d.", 400);
     if (path === "/api/history") {
