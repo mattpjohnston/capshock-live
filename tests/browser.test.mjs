@@ -53,8 +53,8 @@ async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true) {
     },
   };
 }
-function windyHalfHour() {
-  const wind = [
+function windyHalfHour(
+  wind = [
     ["T_MOWEO-1", "Moray East OWF1", 700],
     ["T_MOWWO-1", "Moray West OWF1", 660],
     ["T_VKNGW-1", "Viking Energy Windfarm BMU-1", 120],
@@ -63,7 +63,8 @@ function windyHalfHour() {
     ["T_TKNWW-1", "Triton Knoll OSP west 1", 60],
     ["T_HAGHW-2", "Hagshaw Repower 2", 80],
     ...[170, 169, 168, 167, 166, 165].map((mw, i) => ["T_SGRWO-" + (i + 1), "Seagreen1 Offshore WF " + (i + 1), mw]),
-  ];
+  ],
+) {
   const timeFrom = "2026-12-28T17:15:00Z";
   const timeTo = "2026-12-28T17:45:00Z";
   return {
@@ -87,6 +88,230 @@ function windyHalfHour() {
     physical: { data: wind.map(([bmUnit, , mw]) => ({ bmUnit, timeFrom, timeTo, levelFrom: mw, levelTo: mw })) },
   };
 }
+
+await test("negative and zero prices name the event without percentages or rounded negative zero", async (t) => {
+  const quote = { ...mid };
+  const { page } = await dashboard(t, {}, { MID: [quote] });
+  for (const [price, expected] of [
+    [-52, "negative, at -5.20"],
+    [-0.04, "negative, at -0.004"],
+    [0, "0.00"],
+  ]) {
+    quote.price = price;
+    await page.goto("https://capshock.live/");
+    assert.equal(
+      await page.getByRole("heading", { level: 1 }).innerText(),
+      "The live GB wholesale electricity price is " + expected + " p/kWh.",
+    );
+    const reading = expected.replace("negative, at ", "");
+    assert.equal(await page.locator(".quote data").textContent(), reading + "p/kWh");
+    if (price < 0) assert.ok((await page.getByRole("main").innerText()).includes("low of " + reading + " p/kWh"));
+    const chart = page.getByRole("group", { name: /Inspect recorded/ });
+    await chart.focus();
+    assert.ok((await chart.locator("output").innerText()).includes(reading + " p/kWh"));
+    await page.getByRole("button", { name: "Price table" }).click();
+    assert.equal(await page.getByRole("cell", { name: reading, exact: true }).count(), price === 0 ? 2 : 1);
+    await page.goto("https://capshock.live/uk-wholesale-electricity-price-today");
+    const guide = await page.getByRole("main").innerText();
+    assert.ok(guide.includes((price < 0 ? "-" : "") + "£" + Math.abs(price).toFixed(2) + "/MWh"));
+    assert.ok(guide.includes(reading + " p/kWh"));
+  }
+});
+
+await test("the current settlement completes a lagging archive on the first chart and in both UK tables", async (t) => {
+  const db = database(t);
+  db.prepare(`INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at)
+    VALUES ('2026-12-28T16:30:00Z','2026-12-28',34,50,'MID',CURRENT_TIMESTAMP)`).run();
+  const { page } = await dashboard(
+    t,
+    { ALERTS: db },
+    { MID: [{ ...mid, startTime: "2026-12-28T16:30:00Z", price: 10 }, mid] },
+  );
+  await page.goto("https://capshock.live/");
+  const plot = page.getByRole("group", { name: /Inspect recorded/ });
+  await plot.focus();
+  assert.match(await plot.locator("output").innerText(), /28 Dec 17:00 UTC/);
+  assert.equal(await plot.locator(".sample").count(), 2);
+  await page.getByRole("button", { name: "Price table" }).click();
+  for (const path of ["/", "/uk-wholesale-electricity-price-today"]) {
+    if (path !== "/") await page.goto("https://capshock.live" + path);
+    const table = page.getByRole("table").first();
+    assert.deepEqual(await table.locator("tbody time").allTextContents(), ["28 Dec 17:00", "28 Dec 16:30"]);
+    assert.equal(await table.getByRole("cell", { name: "7.23", exact: true }).count(), 1);
+    assert.equal(await table.getByRole("cell", { name: "1.00", exact: true }).count(), 1);
+  }
+});
+
+await test("the farm table sums Clyde across both ID systems and names previously omitted farms", async (t) => {
+  const feeds = windyHalfHour([
+    ["T_CLDNW-1", "CLDNW", 100],
+    ["CLDCW-1", "CLDCW", 90],
+    ["T_CLDSW-1", "CLDSW", 80],
+    ["T_CUMHW-2", "T_CUMHW-2", 220],
+    ["WHILW-1", "WHILW-1", 200],
+    ["KILBW", "KILBW", 150],
+    ["MILWW", "MILWW", 140],
+  ]);
+  const { page } = await dashboard(t, {}, feeds);
+  await page.goto("https://capshock.live/");
+  const table = page.getByRole("table", { name: /Largest wind farm/ });
+  assert.deepEqual(await table.getByRole("rowheader").allTextContents(), [
+    "Clyde",
+    "Cumberhead West",
+    "Whitelee",
+    "Kilbraur",
+    "Millennium",
+  ]);
+  assert.equal(await table.getByRole("row", { name: /Clyde/ }).getByRole("cell").innerText(), "270 MW");
+});
+
+const london = {
+  data: [
+    {
+      regionid: 13,
+      shortname: "London",
+      dnoregion: "UKPN London",
+      data: [
+        {
+          from: mid.startTime,
+          intensity: { forecast: 38 },
+          generationmix: Object.entries({
+            gas: 35,
+            wind: 23,
+            imports: 17,
+            biomass: 9,
+            solar: 6,
+            other: 5,
+            nuclear: 3,
+            hydro: 2,
+          }).map(([fuel, perc]) => ({ fuel, perc })),
+        },
+      ],
+    },
+  ],
+};
+
+await test("a full postcode waits for submit, keeps the chart balanced and announces just the result", async (t) => {
+  const { page } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london });
+  await page.clock.install();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const lookups = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/regional")) lookups.push(req.url());
+  });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+  const input = page.getByLabel(/Enter your GB postcode/);
+  const grid = page.getByRole("heading", { name: "Grid bottlenecks" });
+  const top = (await grid.boundingBox()).y;
+  for (const value of ["SW1", "SW1A", "SW1A 1", "SW1A 1AA"]) {
+    await input.fill(value);
+    await page.clock.fastForward(900);
+    assert.equal((await grid.boundingBox()).y, top);
+  }
+  assert.deepEqual(lookups, []);
+  await input.press("Enter");
+  await page.getByText("Grid forecast", { exact: false }).waitFor();
+  assert.deepEqual(lookups, ["https://capshock.live/api/regional?postcode=SW1A"]);
+  assert.equal(await page.getByRole("status").filter({ hasText: "London" }).innerText(), "London, 33.08 p/kWh.");
+  assert.ok(await page.getByText(/district can cross network boundaries/).isVisible());
+  assert.ok(await page.getByText("UK Power Networks", { exact: true }).isVisible());
+  const foot = await page.getByRole("contentinfo").boundingBox();
+  const farms = await page.getByRole("table", { name: /Largest wind farm/ }).boundingBox();
+  assert.ok(foot.y - farms.y - farms.height < 120, "No empty left column after lookup");
+  const bill = await page.getByText(/Typical gas and electricity bill.*Oct–Dec/).boundingBox();
+  const next = await grid.boundingBox();
+  assert.ok(next.x <= bill.x + 1 && next.y - bill.y - bill.height < 200, "Grid readings follow the bill");
+  await checkAccessibility(page);
+});
+
+await test("reload, range links, Back and Forward restore the district and the table without sharing a full postcode", async (t) => {
+  const { page, errors } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  const input = page.getByLabel(/Enter your GB postcode/);
+  await input.fill("SW1A 1AA");
+  await input.press("Enter");
+  const link = page.getByRole("link", { name: "See the London price cap" });
+  await link.waitFor();
+  assert.equal(page.url(), "https://capshock.live/?postcode=SW1A");
+  await link.click();
+  await page.goBack();
+  await link.waitFor();
+  await page.getByRole("button", { name: "Price table" }).click();
+  await page.getByRole("link", { name: "7d", exact: true }).click();
+  await link.waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("postcode"), "SW1A");
+  await page.reload();
+  await link.waitFor();
+  assert.equal(await input.inputValue(), "SW1A");
+  assert.ok(await page.getByRole("table", { name: /wholesale settlements/ }).isVisible());
+  await input.fill("EH1");
+  await input.press("Enter");
+  const edinburgh = page.getByRole("heading", { name: "EH1 South Scotland" });
+  await edinburgh.waitFor();
+  await page.goBack();
+  await link.waitFor();
+  assert.equal(await input.inputValue(), "SW1A");
+  await page.goForward();
+  await edinburgh.waitFor();
+  assert.equal(await input.inputValue(), "EH1");
+  assert.deepEqual(errors, []);
+});
+
+await test("out-of-area and unknown postcodes are invalid, a service outage is retryable", async (t) => {
+  const { page } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  const input = page.getByLabel(/Enter your GB postcode/);
+  for (const [code, place] of [
+    ["IM1 1AA", "Isle of Man"],
+    ["JE2 3AA", "Jersey"],
+    ["GY1 1AA", "Guernsey"],
+    ["BT1 1AA", "Northern Ireland"],
+    ["ZZ99 9ZZ", null],
+    ["SW99", null],
+  ]) {
+    await input.fill(code);
+    const response = page.waitForResponse("**/api/regional?postcode=*");
+    await input.press("Enter");
+    const retry = code === "SW99";
+    assert.equal((await response).status(), retry ? 503 : 404);
+    const status = page.getByRole("status").filter({
+      hasText: retry ? /unavailable.*later/i : place ? /England, Scotland and Wales only/ : /postcode not recognised/i,
+    });
+    await status.waitFor();
+    if (place) assert.ok((await status.innerText()).includes(place));
+    assert.equal(await input.getAttribute("aria-invalid"), retry ? null : "true");
+    if (!retry) assert.ok(await page.getByText(/across 14 regions/).isHidden());
+  }
+  await input.fill("EH1");
+  await input.press("Enter");
+  const operator = page.getByText("SP Energy Networks", { exact: true });
+  await operator.waitFor();
+  assert.equal(await input.getAttribute("aria-invalid"), null);
+  await input.fill("12345");
+  await input.press("Enter");
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  assert.ok(await operator.isHidden());
+});
+
+await test("unknown pages have an HTML route home and unknown ranges default to 24h", async (t) => {
+  const { page } = await dashboard(t);
+  const missing = await page.goto("https://capshock.live/about");
+  assert.equal(missing.status(), 404);
+  assert.match(missing.headers()["content-type"], /text\/html/);
+  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Page not found");
+  assert.equal(await page.locator("footer [aria-current]").count(), 0);
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /live dashboard/i })
+    .click();
+  assert.equal(page.url(), "https://capshock.live/");
+  await page.goto("https://capshock.live/?range=7D");
+  assert.equal(await page.locator(".range [aria-current]").innerText(), "24h");
+  const api = await get("/api/missing");
+  assert.equal(api.status, 404);
+  assert.equal((await api.json()).error, "Not found.");
+});
 
 await test("the first screen explains wholesale and the January rise, with one retail rate and waitlist", async (t) => {
   const { page } = await dashboard(t, {}, windyHalfHour());
@@ -132,7 +357,7 @@ await test("wind farm rankings include every unit before selecting the largest r
     "Seagreen",
     "Moray East",
     "Moray West",
-    "Viking Energy",
+    "Viking",
     "Triton Knoll",
   ]);
   assert.deepEqual(await farms.getByRole("cell").allTextContents(), [
@@ -183,7 +408,7 @@ await test("London ranks its standing charge and compares wholesale with London 
   assert.doesNotMatch(guide, /32\.69 p\/kWh/);
 });
 
-await test("known regional URL variants redirect permanently to one canonical path", async (t) => {
+await test("known page URL variants redirect permanently to one canonical path", async (t) => {
   const { page } = await dashboard(t);
   // Playwright only intercepts the first request of a redirect chain.
   const server = createServer((req, res) => {
@@ -199,12 +424,20 @@ await test("known regional URL variants redirect permanently to one canonical pa
   t.after(() => server.close());
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
-  for (const variant of ["london/", "London", "LONDON/"]) {
-    const response = await page.goto(origin + "/region/" + variant + "?ref=link");
+  for (const variant of [
+    "/region/london/",
+    "/region/London",
+    "/region/LONDON/",
+    "/embed/",
+    "/ofgem-price-cap-q1-2027/",
+    "/UK-wholesale-electricity-price-today",
+    "/GB-WIND-CURTAILMENT-LIVE/",
+  ]) {
+    const response = await page.goto(origin + variant + "?ref=link");
     const original = response.request().redirectedFrom();
     assert.ok(original, variant);
     assert.equal((await original.response()).status(), 301);
-    assert.equal(page.url(), origin + "/region/london?ref=link");
+    assert.equal(page.url(), origin + variant.toLowerCase().replace(/\/$/, "") + "?ref=link");
   }
 });
 
@@ -315,15 +548,15 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
   assert.equal(await postcode.getAttribute("aria-invalid"), "true");
   await postcode.fill("BT1 5GS");
   await postcode.press("Enter");
-  await page.getByText(/Northern Ireland/).waitFor();
+  await page.getByText(/Ofgem price cap does not apply in Northern Ireland/).waitFor();
   const lookup = page.waitForRequest("**/api/regional?postcode=EH1");
   await postcode.fill("EH1 1YZ");
   await button("Look up postcode").click();
   await lookup;
-  await page.getByText(/South Scotland/).waitFor();
+  await page.getByRole("heading", { name: "EH1 South Scotland" }).waitFor();
   await page.getByText("Electricity standing charge").waitFor();
   await page.getByText("Gas standing charge").waitFor();
-  await page.getByText("32.57 p/kWh").waitFor();
+  await page.getByText("32.57 p/kWh", { exact: true }).waitFor();
   await page.getByText("+£445/yr").waitFor();
   await checkAccessibility(page);
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
@@ -335,7 +568,7 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByRole("main").getByText("Live", { exact: true }).waitFor();
   assert.match(await page.getByRole("heading", { level: 1 }).innerText(), /live GB wholesale/);
-  assert.equal(await postcode.inputValue(), "EH1");
+  assert.equal(await postcode.inputValue(), "EH1 1YZ");
   assert.equal(await button("Price table").getAttribute("aria-pressed"), "true");
   await page.goto("https://capshock.live/embed");
   await checkAccessibility(page);
@@ -345,11 +578,16 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
 await test("Range links retain gaps and Pro return activates alerts and exports", async (t) => {
   const db = database(t);
   const env = { ALERTS: db, STRIPE_TEST_SECRET_KEY: "sk_test_" + crypto.randomUUID() };
-  const { page, errors } = await dashboard(t, env);
+  const prices = [];
+  const { page, errors } = await dashboard(t, env, { MID: prices });
   page.setDefaultTimeout(6000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("https://capshock.live/?range=7d");
   await page.getByText("No prices in this range").first().waitFor();
+  prices.push(mid);
+  await page.reload();
+  await page.getByText("1 of 336 prices").waitFor();
+  assert.equal(await page.locator(".sample").count(), 1);
   for (const [start, price] of [
     ["2026-12-23T00:00:00Z", 50],
     ["2026-12-27T00:00:00Z", null],
@@ -362,13 +600,14 @@ await test("Range links retain gaps and Pro return activates alerts and exports"
       .run();
   }
   for (const [range, coverage] of [
-    ["30d", "2 of 1440 prices"],
-    ["24h", "1 of 48 prices"],
-    ["7d", "2 of 336 prices"],
+    ["30d", "3 of 1440 prices"],
+    ["24h", "2 of 48 prices"],
+    ["7d", "3 of 336 prices"],
   ]) {
     await page.getByRole("link", { name: range, exact: true }).click();
     await page.waitForURL("**/?range=" + range);
     await page.getByText(coverage).waitFor();
+    if (range !== "24h") await page.getByText("Prices in this range start on 23 December.").waitFor();
     assert.equal(await page.locator(".range [aria-current]").textContent(), range);
     assert.doesNotMatch(await page.locator(".trace").getAttribute("d"), /L/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -381,12 +620,13 @@ await test("Range links retain gaps and Pro return activates alerts and exports"
   assert.ok(await snippet.evaluate((el) => el.clientHeight >= el.scrollHeight && el.clientWidth >= el.scrollWidth));
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Price table" }).click();
-  const refreshed = page.waitForResponse("**/?range=7d");
+  const refreshed = page.waitForResponse("**/?range=7d&view=table");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await refreshed;
-  await page.getByRole("cell", { name: "12-23 00:00" }).waitFor();
+  await page.getByRole("cell", { name: "23 Dec 00:00" }).waitFor();
   await page.getByLabel(/Enter your GB postcode/).fill("SW1A");
-  await page.getByText("33.08 p/kWh").waitFor();
+  await page.getByRole("button", { name: "Look up postcode" }).click();
+  await page.getByText("33.08 p/kWh", { exact: true }).waitFor();
   await page.getByText(/postcode estimate/).waitFor();
   await checkAccessibility(page);
 
@@ -458,19 +698,19 @@ await test("inspect negative and isolated prices by pointer, touch, keyboard and
   assert.match(await out.innerText(), /72.28 £\/MWh/);
   await plot.focus();
   await plot.press("ArrowLeft");
-  await out.getByText(/-0.250/).waitFor();
+  await out.getByText("-0.25 p/kWh", { exact: true }).waitFor();
   await checkAccessibility(page);
   await plot.press("Escape");
   assert.ok(await out.isHidden());
   await page.setViewportSize({ width: 390, height: 844 });
   await plot.locator(".sample").first().tap();
-  await out.getByText(/-0.250/).waitFor();
+  await out.getByText("-0.25 p/kWh", { exact: true }).waitFor();
   await plot.locator(".crosshair").waitFor();
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Price table").click();
   const cells = page.locator("#settlements tr");
-  assert.deepEqual(await cells.first().locator("td").allTextContents(), ["17:00", "72.28", "7.23"]);
-  assert.deepEqual(await cells.last().locator("td").allTextContents(), ["16:00", "-2.50", "-0.25"]);
+  assert.deepEqual(await cells.first().locator("td").allTextContents(), ["28 Dec 17:00", "72.28", "7.23"]);
+  assert.deepEqual(await cells.last().locator("td").allTextContents(), ["28 Dec 16:00", "-2.50", "-0.25"]);
   await button("View technical log").click();
   await checkAccessibility(page);
   const last = page.locator("#records tr").last();
@@ -575,4 +815,75 @@ await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro ret
   await page.getByRole("link", { name: "History CSV", exact: true }).waitFor();
   await checkAccessibility(page);
   assert.deepEqual(errors, []);
+});
+
+await test("the headline leads the page, controls fit a fingertip and doubled text reflows", async (t) => {
+  const { page } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london });
+  await page.goto("https://capshock.live/?postcode=SW1A");
+  await page.getByRole("heading", { name: "SW1A London" }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const typography = await page.evaluate(() => {
+      const h1 = document.querySelector("h1");
+      const style = getComputedStyle(h1);
+      return {
+        size: parseFloat(style.fontSize),
+        weight: Number(style.fontWeight),
+        h2: parseFloat(getComputedStyle(document.querySelector("h2")).fontSize),
+        colour: style.color,
+        ink: getComputedStyle(document.body).color,
+        top: h1.getBoundingClientRect().top,
+        bottom: document.querySelector("header nav").getBoundingClientRect().bottom,
+      };
+    });
+    assert.ok(typography.size >= typography.h2 && typography.weight >= 600);
+    assert.equal(typography.colour, typography.ink);
+    if (width < 400) assert.ok(typography.top >= typography.bottom);
+    const undersized = await page
+      .locator("button:visible, input:visible, nav a:visible, main a:visible")
+      .evaluateAll((nodes) =>
+        nodes.flatMap((el) => {
+          const box = el.getBoundingClientRect();
+          return box.width < 44 || box.height < 44 ? [el.textContent || el.id] : [];
+        }),
+      );
+    assert.deepEqual(undersized, [], String(width));
+    await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+    const fit = await page.evaluate(() => {
+      const main = document.querySelector("main");
+      const box = (sel) => main.querySelector(sel).getBoundingClientRect();
+      return {
+        page: document.documentElement.scrollWidth <= innerWidth,
+        date: box(".xtick.first").bottom <= box("#negative").top,
+        cap: box(".reference").top >= box(".range").bottom,
+        fuels: [...document.querySelectorAll("#mix li data")].every(
+          (e) => e.getBoundingClientRect().right <= box("#mix").right + 1,
+        ),
+      };
+    });
+    assert.deepEqual(fit, { page: true, date: true, cap: true, fuels: true }, String(width));
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+  }
+});
+
+await test("the exported iframe fits all licence credits without scrolling on a windy day", async (t) => {
+  const { page } = await dashboard(t, {}, windyHalfHour());
+  await page.goto("https://capshock.live/");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const snippet = await page.getByLabel("Live iframe").inputValue();
+  await page.setContent("<style>body {margin:0}iframe{border:0}</style>" + snippet);
+  const frame = page.frameLocator("iframe");
+  const credits = frame.getByRole("contentinfo");
+  await credits.waitFor();
+  await credits.evaluate(() => document.fonts.ready);
+  for (const width of [640, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const size of ["", "200%"]) {
+      await credits.evaluate((el, value) => (el.ownerDocument.documentElement.style.fontSize = value), size);
+      assert.ok(await credits.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight), width + " " + size);
+    }
+    for (const source of ["Elexon Limited", "NESO (CC BY 4.0)", "Ofgem Q1 2027"])
+      assert.ok(await credits.getByText(source).isVisible());
+  }
 });

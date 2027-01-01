@@ -69,29 +69,81 @@ await test("ofgem rates match all 14 distribution regions with a fresh or absent
       assert.equal(forecast, estimated ? null : 0);
       assert.equal(time, estimated ? null : sample);
       assert.deepEqual(mix, estimated ? [] : [{ fuel: "wind", percent: 100 }]);
-      assert.equal(cap.locationAttributions.length, estimated ? 4 : 0);
+      assert.equal(cap.locationAttributions.length, 4);
     }
   }
 });
 
-await test("live NESO identity takes precedence over a district estimate even when grid data is stale", async (t) => {
-  setup(t, { CH1: nesoRegion(8, "2026-12-28T00:00:00Z") });
-  const { cap, forecast, mix, time } = await (await regional("CH1")).json();
-  assert.equal(cap.dnoId, 14);
-  assert.equal(cap.path, "/region/west-midlands");
+await test("a border district keeps one price region and never shows another network's forecast", async (t) => {
+  setup(t, { TD15: nesoRegion(4, sample) });
+  for (const available of [true, false]) {
+    if (!available) globalThis.fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }));
+    const { name, dno, cap, forecast, mix, time } = await (await regional("TD15 1AA")).json();
+    assert.equal(name, "South Scotland");
+    assert.equal(dno, "SP Energy Networks");
+    assert.equal(cap.dnoId, 18);
+    assert.equal(cap.path, "/region/south-scotland");
+    assert.equal(cap.annualPounds, 2179);
+    assert.equal(cap.estimated, true);
+    assert.equal(forecast, null);
+    assert.deepEqual(mix, []);
+    assert.equal(time, null);
+  }
+});
+
+await test("a matching network uses the guide's operator name and suppresses stale readings", async (t) => {
+  setup(t, { CF10: nesoRegion(7, "2026-12-28T00:00:00Z") });
+  const { cap, name, dno, forecast, mix, time } = await (await regional("CF10 1EP")).json();
+  assert.equal(name, "South Wales");
+  assert.equal(dno, "National Grid Electricity Distribution");
   assert.equal(cap.estimated, false);
   assert.equal(forecast, null);
   assert.deepEqual(mix, []);
   assert.equal(time, null);
 });
 
-await test("an area-level match is marked as estimated and unrecognised areas stay unavailable", async (t) => {
+await test("postcodes outside Great Britain never reach NESO or receive an Ofgem rate", async (t) => {
+  setup(t, { IM1: nesoRegion(3, sample) });
+  for (const [code, place] of [
+    ["IM1 1AA", "Isle of Man"],
+    ["JE2 3AA", "Jersey"],
+    ["GY1 1AA", "Guernsey"],
+    ["BT1 1AA", "Northern Ireland"],
+  ]) {
+    const response = await regional(code);
+    assert.equal(response.status, 404);
+    const { error, regulatorUrl } = await response.json();
+    assert.ok(error.includes(place));
+    assert.match(error, /Ofgem price cap.*England, Scotland and Wales only/);
+    if (code.startsWith("BT")) assert.equal(regulatorUrl, "https://www.uregni.gov.uk/");
+  }
+  const unknown = await regional("ZZ99 9ZZ");
+  assert.equal(unknown.status, 404);
+  assert.match((await unknown.json()).error, /postcode not recognised/i);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+});
+
+await test("a split district has an estimate but an unlisted district never inherits its area's price", async (t) => {
   setup(t);
   const area = await (await regional("SW1")).json();
   assert.equal(area.cap.dnoId, 12);
   assert.equal(area.cap.estimated, true);
-  assert.equal((await regional("BT1")).status, 404);
-  assert.equal((await regional("ZZ9")).status, 503);
+  assert.equal((await regional("SW99")).status, 503);
   assert.equal((await (await regional("EH1 1AA")).json()).cap.dnoId, 18);
   assert.equal((await regional("EH1 1A")).status, 400);
+});
+
+await test("NESO can identify an unlisted district or reject it without reporting an outage", async (t) => {
+  const payload = nesoRegion(13, sample);
+  setup(t, { SW99: payload });
+  const { name, dno, cap } = await (await regional("SW99")).json();
+  assert.equal(name, "London");
+  assert.equal(dno, "UK Power Networks");
+  assert.equal(cap.dnoId, 12);
+  payload.data = [];
+  assert.equal((await regional("SW99")).status, 404);
+  for (const status of [400, 404]) {
+    globalThis.fetch.mock.mockImplementation(async () => new Response(null, { status }));
+    assert.equal((await regional("SW99")).status, 404);
+  }
 });

@@ -247,7 +247,7 @@ await test("price traces keep isolated settlements visible without joining gaps"
     assert.match(text, /NESO Carbon Intensity/);
     assert.equal(text.match(/<rect class="sample"/g)?.length, 3);
     const line = text.match(/<path class="trace" d="([^"]+)"/)?.[1];
-    assert.match(line, /^M420 [\d.]+L435 [\d.]+M510 [\d.]+$/);
+    assert.match(line, /^M600 [\d.]+L615 [\d.]+M690 [\d.]+$/);
   }
 });
 
@@ -263,4 +263,43 @@ await test("browser icon has readable 16 and 32 pixel entries", async () => {
     sizes.push(ico[entry]);
   }
   assert.ok(sizes.includes(16) && sizes.includes(32));
+});
+
+await test("the last 24 hours cross midnight on the share card as well as the dashboard", async (t) => {
+  setup(t, { MID: ["23:00", "23:30"].map((at) => ({ ...mid, startTime: "2026-12-28T" + at + ":00Z" })) });
+  t.mock.timers.setTime(Date.parse("2026-12-29T00:04:00Z"));
+  const svg = await (await get("/api/card.svg")).text();
+  const csv = await (await get("/api/export.csv")).text();
+  assert.match(csv, /MID,2026-12-28T23:30:00Z/);
+  assert.match(svg, /Yesterday 23:30–00:00 UTC/);
+  assert.match(svg, /28 Dec 00:30/);
+  assert.match(svg, /29 Dec 00:30/);
+  assert.match(svg, /class="trace" d="M675 [\d.]+L690 [\d.]+"/);
+});
+
+await test("the Q1 comparison expires at UK midnight even when the latest price is from March", async (t) => {
+  setup(t, { MID: [{ ...mid, startTime: "2027-03-31T22:30:00Z" }] });
+  t.mock.timers.setTime(Date.parse("2027-03-31T22:59:59Z"));
+  assert.match(await (await get("/")).text(), /78% below/);
+  t.mock.timers.tick(1000);
+  const snapshot = await (await get("/api/snapshot")).json();
+  assert.equal(snapshot.deltaPercent, null);
+  assert.equal(snapshot.price, 7.228);
+  for (const path of [
+    "/",
+    "/embed",
+    "/api/card.svg",
+    "/region/london",
+    "/ofgem-price-cap-q1-2027",
+    "/uk-wholesale-electricity-price-today",
+  ]) {
+    const text = await (await get(path)).text();
+    assert.match(text, /cap ended on 31 March 2027/, path);
+    assert.doesNotMatch(
+      text,
+      /% below|1 Jan 2027 Ofgem cap|Your January rates|below the January electricity rate/,
+      path,
+    );
+    assert.match(text, /7\.23/, path);
+  }
 });

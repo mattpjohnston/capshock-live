@@ -3,7 +3,7 @@ import type { Child } from "hono/jsx";
 import { renderToString } from "hono/jsx/dom/server";
 import { raw } from "hono/html";
 import { bmrs, home, hubs, neso, origin, retail, wind } from "./discovery.ts";
-import { january, regionalCaps } from "./rates.ts";
+import { january, locationAttributions, networkCredit, regionalCaps } from "./rates.ts";
 
 export const credits = [
   "Contains BMRS data © Elexon Limited copyright and database right 2026.",
@@ -147,6 +147,10 @@ function Footer({ path, embed }: { path: string; embed: boolean }) {
       {credits.map((credit) => (
         <span>{credit}</span>
       ))}
+      {(path === "/" && !embed ? locationAttributions : [networkCredit]).map((credit) => (
+        <span>{credit}</span>
+      ))}
+      <span>Contains public sector information licensed under the Open Government Licence v3.0.</span>
     </footer>
   );
 }
@@ -223,7 +227,7 @@ export function documentHtml(
               </nav>
             )}
             {content}
-            <Footer path={path} embed={embed} />
+            <Footer path={missing ? "" : path} embed={embed} />
           </div>
         </body>
       </html>,

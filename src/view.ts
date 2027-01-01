@@ -5,9 +5,9 @@ import { home } from "./discovery.ts";
 import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 import { january } from "./rates.ts";
 import { emailPattern, postcodePattern } from "./inputs.ts";
-import { halfHour, iso, minute, periodStart, periods, type HistoryRange, type history } from "./archive.ts";
-import { chart, price, time, today, type Series } from "./chart.ts";
-import { source, type Snapshot } from "./data.ts";
+import { halfHour, iso, minute, periodStart, periods, type HistoryRange, type Archive } from "./archive.ts";
+import { chart, price, priceSeries, stampDate, sterling, time } from "./chart.ts";
+import { capExpiry, source, type Snapshot } from "./data.ts";
 import { icon } from "./icons.ts";
 
 const escape = (value: string) =>
@@ -61,7 +61,7 @@ function technicalLog(s: Snapshot) {
     : `<tr><td colspan="3">${list ? "No instructions covered the last 30 minutes." : "Instructions unavailable."}</td></tr>`;
   const v = s.turnDown;
   return `<div id="log-summary"><p>These instructions overlap the last 30 minutes. We compare each generator’s planned output with its latest instruction at each point in time.</p>
-    <p>${v ? `<time>${time(v.from)}–${time(v.to)} UTC</time>. ${v.benchmarkGbpMwh !== null && v.benchmarkAt ? `Wholesale value uses <data>£${price(v.benchmarkGbpMwh)}<small>/MWh</small></data> at <time>${stamp(v.benchmarkAt, s)}</time>. Actual payments can differ.` : "Wholesale value unavailable."}` : "Output plans unavailable."}</p></div>
+    <p>${v ? `<time>${time(v.from)}–${time(v.to)} UTC</time>. ${v.benchmarkGbpMwh !== null && v.benchmarkAt ? `Wholesale value uses <data>${sterling(v.benchmarkGbpMwh)}<small>/MWh</small></data> at <time>${stamp(v.benchmarkAt, s)}</time>. Actual payments can differ.` : "Wholesale value unavailable."}` : "Output plans unavailable."}</p></div>
     <div class="scroll" tabindex="0" role="region" aria-label="Grid instructions"><table><thead><tr><th>Issued UTC</th><th>BM unit</th><th>Acceptance</th></tr></thead><tbody id="records">${rows}</tbody></table></div>
     <p id="log-end">${list?.length ? `${list.length} ${list.length === 1 ? "instruction" : "instructions"}, newest first` : ""}</p>`;
 }
@@ -71,98 +71,85 @@ function constraints(s: Snapshot) {
     <div id="bottlenecks">${renderToString(WindReading({ s }))}</div></section>`;
 }
 
-export function settlement(start: string) {
-  return time(start) + "–" + time(iso(Date.parse(start) + halfHour)) + " UTC";
+export function settlement(start: string, asOf?: string) {
+  const prefix = asOf && start.slice(0, 10) !== asOf.slice(0, 10) ? "Yesterday " : "";
+  return prefix + time(start) + "–" + time(iso(Date.parse(start) + halfHour)) + " UTC";
 }
 
 export function coverageHint(at: string, latest: string | undefined, count: number, expected: number) {
   const now = Date.parse(at);
   const current = periodStart(now);
   // Only the open slot can be unpublished during the first minute.
-  const publishing =
-    now - current < minute && count === expected - 1 && (expected === 1 || latest === iso(current - halfHour));
+  const publishing = now - current < minute && count === expected - 1 && latest === iso(current - halfHour);
   return count === expected || publishing ? "" : count + " of " + expected + " prices";
 }
 
-type Archive = Awaited<ReturnType<typeof history>>;
-
-const spanStamp = (value: string) => value.slice(0, 10) + " " + time(value);
 function priceStatus(s: Snapshot) {
   if (!s.current) return "Unavailable";
   return Date.parse(s.at) - Date.parse(s.current.start) >= 2 * halfHour ? "Delayed" : "Live";
 }
 
 function headline(s: Snapshot) {
+  const when = priceStatus(s) === "Live" ? "live" : "last recorded";
+  const subject = `The <span>${when}</span> GB wholesale electricity price is`;
+  if (s.price === null) return "The live GB wholesale electricity price is unavailable.";
+  if (s.price <= 0 || s.deltaPercent === null)
+    return `${subject} ${s.price < 0 ? "negative, at " : ""}${price(s.price)} p/kWh.`;
   const delta = s.deltaPercent;
-  if (delta === null)
-    return "The live GB wholesale electricity price is unavailable. Ofgem’s price cap rose 26% on 1 January 2027.";
   const gap = Math.round(Math.abs(delta));
   const comparison =
     gap === 0
       ? "close to"
       : `<strong class="${delta < 0 ? "below" : "above"}">${gap}% ${delta < 0 ? "below" : "above"}</strong>`;
-  const when = priceStatus(s) === "Live" ? "live" : "last recorded";
-  return `The <span>${when}</span> GB wholesale electricity price is ${comparison} the retail rate after Ofgem’s 26% price cap rise on 1 January 2027.`;
+  return `${subject} ${comparison} the retail rate after Ofgem’s 26% cap rise on 1 January 2027.`;
 }
 
 function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed: boolean) {
-  const fallback = range === "24h" && !archive?.points.length;
-  const series: Series = fallback
-    ? today(s)
-    : {
-        start: archive ? Date.parse(archive.window_from) : Date.parse(s.at) - periods[range] * halfHour,
-        periods: periods[range],
-        points:
-          archive?.points.flatMap((row) =>
-            row.price_gbp_mwh === null
-              ? []
-              : [
-                  {
-                    start: row.start_time,
-                    gbpMwh: row.price_gbp_mwh,
-                    penceKwh: Number((row.price_gbp_mwh / 10).toFixed(3)),
-                  },
-                ],
-          ) ?? [],
-      };
+  const series = priceSeries(s, range, archive);
   const status = priceStatus(s);
-  const expected = fallback ? 1 + (periodStart(Date.parse(s.at)) - series.start) / halfHour : series.periods;
+  const first = series.points[0];
   const coverage =
-    !archive && !fallback
-      ? "Archive unavailable"
-      : coverageHint(s.at, series.points.at(-1)?.start, series.points.length, expected);
+    !archive && range !== "24h"
+      ? "Archive unavailable. Showing recent prices only."
+      : coverageHint(s.at, series.points.at(-1)?.start, series.points.length, series.periods);
+  const historyNote =
+    range !== "24h" && archive && first && Date.parse(first.start) > series.start
+      ? "Prices in this range start on " +
+        new Date(first.start).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }) +
+        "."
+      : "";
   const negatives = series.points.filter((p) => p.penceKwh < 0);
   const low = Math.min(...negatives.map((p) => p.penceKwh));
   const rows = series.points
     .toReversed()
     .map(
       (p) =>
-        `<tr data-slot="${(Date.parse(p.start) - series.start) / halfHour}" data-gbp="${p.gbpMwh.toFixed(2)}" data-pence="${p.penceKwh.toFixed(3)}"><td><time datetime="${p.start}">${fallback ? time(p.start) : spanStamp(p.start).slice(5)}</time></td><td>${price(p.gbpMwh)}</td><td>${price(p.penceKwh)}</td></tr>`,
+        `<tr data-slot="${(Date.parse(p.start) - series.start) / halfHour}" data-gbp="${price(p.gbpMwh)}" data-pence="${price(p.penceKwh, true)}"><td><time datetime="${p.start}">${stampDate(p.start)}</time></td><td>${price(p.gbpMwh)}</td><td>${price(p.penceKwh)}</td></tr>`,
     )
     .join("");
   return `<section class="prices"><div class="heading"><h2>GB wholesale price</h2>
     <div class="switch"><button aria-label="Price chart" aria-pressed="true" data-view="graph">Chart</button><button aria-label="Price table" aria-pressed="false" data-view="table">Table</button></div></div>
     <div id="quote"><div class="quote"><data>${price(s.price)}<small>p/kWh</small></data>
-      <p>${s.price === null ? "Current price unavailable." : s.price < 0 ? "<strong>Negative wholesale price</strong>." : "Wholesale only."} The January retail rate includes network and other costs.</p></div>
-      <div id="status" class="${status === "Delayed" ? "delayed" : ""}" data-at="${s.at}"><strong>${status}</strong><span class="source">Elexon, ${s.current ? `<time datetime="${s.current.start}" title="${stamp(s.current.start, s)}">${s.current.start.slice(0, 10) === s.at.slice(0, 10) ? "" : "Yesterday "}${settlement(s.current.start)}</time>` : "unavailable"}</span></div></div>
+      <p>${s.price === null ? "Current price unavailable." : s.price < 0 ? "<strong>Negative wholesale price</strong>." : "Wholesale only."} ${s.capExpired ? capExpiry : "The January retail rate includes network and other costs."}</p></div>
+      <div id="status" class="${status === "Delayed" ? "delayed" : ""}" data-at="${s.at}"><strong>${status}</strong><span class="source">Elexon, ${s.current ? `<time datetime="${s.current.start}" title="${stamp(s.current.start, s)}">${settlement(s.current.start, s.at)}</time>` : "unavailable"}</span></div></div>
     <div id="offline" role="status"></div>
     <div class="range"><nav aria-label="Price range">${Object.keys(periods)
       .map((r) => `<a href="?range=${r}"${r === range ? ' aria-current="page"' : ""}>${r}</a>`)
       .join("")}</nav>
-    <div id="coverage">${coverage}</div></div>
+    <div id="coverage">${coverage}${historyNote ? `<span>${historyNote}</span>` : ""}</div></div>
     <div class="graph">${chart(s, false, series)}</div>
     <div class="table" tabindex="0"><table aria-label="Elexon BMRS wholesale settlements"><caption id="row-count">${series.points.length} ${series.points.length === 1 ? "half-hour" : "half-hours"}, newest first</caption><thead><tr><th>Time UTC</th><th>£/MWh</th><th>p/kWh</th></tr></thead><tbody id="settlements">${rows || '<tr><td colspan="3">No prices in this range</td></tr>'}</tbody></table></div>
-    <div id="negative">${negatives.length ? `<span>${negatives.length} negative ${negatives.length === 1 ? "half-hour" : "half-hours"}, low of <data>${low}<small> p/kWh</small></data></span>` : ""}</div>
-    <div class="cap"><span>Typical gas and electricity bill <data>£2,166<small>/yr</small></data>, up <data>${embed ? "26<small>%</small>" : "£443"}</data> from <data>£1,723</data> in Oct–Dec 2026</span>
+    <div id="negative">${negatives.length ? `<span>${negatives.length} negative ${negatives.length === 1 ? "half-hour" : "half-hours"}, low of <data>${price(low)}<small> p/kWh</small></data></span>` : ""}</div>
+    <div class="cap"><span id="bill">${s.capExpired ? "Jan–Mar 2027. " : ""}Typical gas and electricity bill <data>£2,166<small>/yr</small></data>, up <data>${embed ? "26<small>%</small>" : "£443"}</data> from <data>£1,723</data> in Oct–Dec 2026</span>
     <div class="secondary"><button data-open="about">About the price cap ${icon("info")}</button>${embed ? "" : shareButtons}</div></div>
   </section>`;
 }
 const shareButtons = `<button data-open="exports">${icon("download")}<span>Export</span></button><button data-open="share">${icon("share")}<span>Share card</span></button>`;
 function region() {
-  return `<section class="region"><div class="heading"><h2>Your January rates</h2></div>
+  return `<section class="region"><div class="heading"><h2>Regional price cap</h2></div>
     <search><form id="lookup" action="/api/regional" aria-label="Postcode lookup"><label for="postcode">Enter your GB postcode (e.g. SW1A or SW1A 1AA)</label>
     <input id="postcode" name="postcode" autocomplete="postal-code" autocapitalize="characters" spellcheck="false" required pattern="${postcodePattern.source}"><button aria-label="Look up postcode">Look up</button></form></search>
-    <div id="local" role="status"></div>
+    <div id="lookup-status" role="status"></div><div id="local"></div>
     <div id="spread">
     <a class="source" href="${january.sourceUrl}">Ofgem, Jan–Mar 2027 across 14 regions</a>
     <dl class="readings"><div><dt>Electricity</dt><dd><data>${january.unit}<small>/kWh</small></data></dd></div>
@@ -195,9 +182,9 @@ function tools(live: boolean, below: number | null | undefined, range: HistoryRa
     dialog(
       "exports",
       "Export grid data",
-      `<p>Download today's half-hourly prices and the latest fuel mix.</p><div class="buttons"><a class="button" href="/api/export.csv" download>${icon("download")}CSV</a><a class="button" href="/api/export.json" download>${icon("download")}JSON</a></div>
+      `<p>Download the last 24 hours of wholesale prices and the latest fuel mix.</p><div class="buttons"><a class="button" href="/api/export.csv" download>${icon("download")}CSV</a><a class="button" href="/api/export.json" download>${icon("download")}JSON</a></div>
     ${pro ? '<h3>Full settlement archive</h3><div class="buttons"><a class="button" href="/api/pro/export.csv" download>History CSV</a><a class="button" href="/api/pro/export.json" download>History JSON</a></div>' : ""}
-    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live${embedPath}" width="100%" height="920"&gt;&lt;/iframe&gt;</textarea></label><div class="embed-tools"><button id="copy-code">${icon("copy")}Copy embed code</button><a href="${embedPath}">Preview embed</a></div><p role="status" id="copied"></p>`,
+    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live${embedPath}" width="100%" height="1640"&gt;&lt;/iframe&gt;</textarea></label><div class="embed-tools"><button id="copy-code">${icon("copy")}Copy embed code</button><a href="${embedPath}">Preview embed</a></div><p role="status" id="copied"></p>`,
     )
   );
 }
@@ -254,6 +241,8 @@ export function wholesaleReadings(s: Snapshot) {
 export function card(s: Snapshot) {
   const wind = windSummary(s);
   const quote = price(s.price);
+  const series = priceSeries(s, "24h", null);
+  const until = series.start + series.periods * halfHour;
   const facts = [
     ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", stamp(s.fuel?.time, s)],
     [
@@ -279,8 +268,8 @@ export function card(s: Snapshot) {
       <text y="173">${provider}</text><text y="197">${at}</text></g></g>`,
       )
       .join("")}
-    ${chart(s, true)}
-    <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start) : "Unavailable"}</text><text x="70" y="508" font-size="18">00:00 UTC</text><text x="1125" y="508" text-anchor="end" font-size="18">24:00 UTC</text></g>
+    ${chart(s, true, series)}
+    <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="70" y="508" font-size="18">${stampDate(iso(series.start))}</text><text x="1125" y="508" text-anchor="end" font-size="18">${stampDate(iso(until))}</text></g>
     <text x="1125" y="616" font-size="28" text-anchor="end">capshock.live</text>
     ${credits.map((c, i) => `<text x="70" y="${562 + i * 30}" font-size="18" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
 }

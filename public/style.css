@@ -37,6 +37,7 @@
   --space-09: 48px;
   --space-10: 64px;
   --hairline: 1px;
+  --target: 44px;
   --rule: var(--hairline) solid var(--line);
   --radius: 4px;
   --sans: "Instrument Sans", Arial, sans-serif;
@@ -65,6 +66,10 @@
 }
 * {
   box-sizing: border-box;
+}
+body {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
 }
 body,
 h1,
@@ -122,10 +127,11 @@ button,
 .button {
   background: none;
   justify-content: center;
-  min-height: var(--space-08);
+  min-height: var(--target);
+  min-width: var(--target);
   padding: 0 var(--space-04);
   font-weight: var(--medium);
-  white-space: nowrap;
+  max-width: 100%;
 }
 button:hover,
 .button:hover {
@@ -196,9 +202,8 @@ header {
   border-bottom: var(--rule);
 }
 header h1 {
-  max-width: 64ch;
-  font: var(--regular) var(--body)/1.5 var(--sans);
-  color: var(--sub);
+  font-size: var(--title);
+  font-weight: var(--medium);
 }
 nav button:not(.primary) {
   color: var(--sub);
@@ -225,7 +230,7 @@ footer {
   border-top: var(--rule);
 }
 .heading {
-  min-height: var(--space-07);
+  min-height: var(--target);
 }
 .heading data {
   font-size: var(--title);
@@ -289,7 +294,6 @@ small {
   gap: var(--space-01);
 }
 .switch button {
-  min-height: var(--space-07);
   font-size: var(--caption);
   color: var(--sub);
 }
@@ -309,7 +313,9 @@ small {
 .quote > data {
   font-size: var(--price);
   line-height: 1.15;
-  min-inline-size: 5ch;
+  flex-wrap: wrap;
+  row-gap: 0;
+  min-inline-size: min(5ch, 100%);
   align-items: baseline;
 }
 .quote > data small {
@@ -336,7 +342,7 @@ li data small {
   height: var(--graph);
 }
 .graph {
-  padding: var(--space-03) 0 var(--space-09) var(--space-09);
+  padding: var(--space-03) 0 3rem 3rem;
 }
 .plot {
   position: relative;
@@ -458,7 +464,6 @@ li data small {
 .cap button,
 .link {
   padding: 0;
-  min-height: var(--space-07);
   font-weight: var(--reading);
 }
 .cap button:hover,
@@ -501,7 +506,7 @@ ul {
 .mix li {
   display: grid;
   align-items: center;
-  grid-template-columns: 8ch 1fr 8ch 7ch;
+  grid-template-columns: 8ch minmax(0, 1fr) minmax(8ch, max-content) minmax(7ch, max-content);
   gap: var(--space-03);
 }
 .mix data,
@@ -548,15 +553,39 @@ td {
 #farms:not(:empty) {
   padding-block: var(--space-06);
 }
-@media (width > 56rem) {
-  .dashboard .market:has(#farms:empty) {
+@container (width > 56rem) {
+  .dashboard .market:has(#farms:empty),
+  .dashboard main:has(#local h3) {
     --graph: 26rem;
   }
-  /* Align the lower readings until a postcode result needs its own space. */
+  /* The farm and fuel readings share a baseline before a lookup. */
   .dashboard main:has(#local:empty):has(#farms:not(:empty)) > div {
     display: grid;
     grid-row: span 2;
     grid-template-rows: subgrid;
+  }
+  .dashboard main:has(#local h3) {
+    grid-template-areas: "prices region" "pulse mix" "farms mix";
+    .market,
+    .generation,
+    .generation > div {
+      display: contents;
+    }
+    .prices {
+      grid-area: prices;
+    }
+    .region {
+      grid-area: region;
+    }
+    .pulse {
+      grid-area: pulse;
+    }
+    #farms {
+      grid-area: farms;
+    }
+    .mix {
+      grid-area: mix;
+    }
   }
 }
 .reductions caption {
@@ -630,7 +659,7 @@ textarea {
   background: var(--base);
   border: var(--hairline) solid var(--muted);
   padding: var(--space-03) var(--space-04);
-  min-height: var(--space-08);
+  min-height: var(--target);
   min-width: 0;
   width: 100%;
   font-size: var(--control);
@@ -640,7 +669,7 @@ input::placeholder {
 }
 #lookup {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-03);
   margin-top: var(--space-05);
 }
@@ -662,16 +691,27 @@ input::placeholder {
 .buttons > *:hover {
   background: var(--line);
 }
+#lookup-status:not(.sr, :empty) {
+  margin-top: var(--space-03);
+  color: var(--sub);
+}
 #local:not(:empty) {
   display: grid;
   gap: var(--space-02);
   margin-top: var(--space-05);
   color: var(--sub);
 }
-#local strong {
-  color: var(--ink);
+#local h3:first-child {
+  margin-top: 0;
+  font-size: var(--title);
+}
+#local p {
+  font-size: var(--caption);
 }
 #local ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  column-gap: var(--space-06);
   margin-top: var(--space-03);
 }
 #local li {
@@ -717,7 +757,6 @@ dialog .heading {
 }
 .close {
   padding: 0;
-  min-width: var(--space-08);
   color: var(--sub);
 }
 dialog p:not(:empty),
@@ -816,17 +855,25 @@ dialog form {
     --edge: var(--space-06);
     --price: 3.5rem;
   }
-  main {
-    grid-template-columns: 100%;
-  }
+}
+@container (width <= 74rem) {
   header {
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
     gap: var(--space-03);
   }
   header h1 {
-    grid-row: 2;
-    grid-column: 1/-1;
-    max-width: none;
+    flex-basis: 100%;
+    order: 1;
+  }
+  .xtick.minor {
+    display: none;
+  }
+}
+@container (width <= 56rem) {
+  main {
+    grid-template-columns: 100%;
   }
   .market,
   .generation {
@@ -851,13 +898,10 @@ dialog form {
     --price: 3.25rem;
   }
   header {
-    padding-block: var(--space-04);
+    padding-block: var(--space-03);
   }
   header nav button:not(.primary) {
     display: none;
-  }
-  header h1 {
-    font-size: var(--caption);
   }
   nav .primary {
     margin: 0;
@@ -897,9 +941,6 @@ dialog form {
   .pulse .heading {
     flex-wrap: wrap;
   }
-  .xtick.minor {
-    display: none;
-  }
   .reference {
     font-size: var(--micro);
   }
@@ -937,6 +978,91 @@ dialog form {
     display: none;
   }
 }
+@container (width < 38rem) {
+  .heading,
+  header nav,
+  footer div {
+    flex-wrap: wrap;
+  }
+  input {
+    font-size: max(16px, var(--control));
+  }
+}
+@container (width < 20rem) {
+  .mix li {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mix li span {
+    grid-column: 1 / -1;
+  }
+  .mix li data:first-of-type {
+    text-align: left;
+  }
+  .track {
+    grid-row: 3;
+  }
+  .quote > data,
+  .guide .figure {
+    font-size: min(var(--price), 14cqi);
+  }
+  .quote > data small,
+  .guide .figure small {
+    font-size: var(--body);
+  }
+  #lookup {
+    grid-template-columns: 1fr;
+  }
+  time,
+  data,
+  .plot output,
+  .plot > .empty {
+    white-space: normal;
+  }
+  .graph {
+    padding-top: 2.75rem;
+    padding-left: 2rem;
+  }
+  .xtick:not(.first, .last) {
+    display: none;
+  }
+  .reference,
+  .plot output > span {
+    flex-wrap: wrap;
+  }
+  .reference {
+    font-size: var(--micro);
+    white-space: normal;
+  }
+  .plot output {
+    max-width: 100%;
+  }
+  .range nav {
+    flex-wrap: wrap;
+  }
+}
+/* Short frames and enlarged text can put the credits below the visible area. */
+body.embed {
+  container-type: size;
+  height: 100dvh;
+}
+@container (height < 105rem) {
+  .embed .wrap {
+    display: flex;
+    flex-direction: column;
+  }
+  .embed footer {
+    order: -1;
+    border-top: 0;
+    border-bottom: var(--rule);
+  }
+}
+.embed :is(section, footer),
+.embed #farms:not(:empty) {
+  padding-block: var(--space-04);
+}
+.embed .reductions :is(th, td) {
+  padding-block: var(--space-02);
+}
 @media (forced-colors: active) {
   .trace,
   .track div {
@@ -956,12 +1082,25 @@ dialog form {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  margin-top: var(--space-05);
+  margin-top: var(--space-03);
 }
 .range nav {
   gap: var(--space-01);
 }
+.range a,
+footer a,
+#local a,
+#spread a,
+.crumbs a,
+.mast a,
+dialog a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  min-width: var(--target);
+}
 .range a {
+  justify-content: center;
   color: var(--sub);
   font: var(--medium) var(--caption)/1.5 var(--sans);
   padding: var(--space-03) var(--space-04);
@@ -976,10 +1115,12 @@ dialog form {
   margin-top: var(--space-03);
 }
 #coverage,
-#local a,
-.credit {
+#local a {
   font-size: var(--micro);
   color: var(--sub);
+}
+#coverage span {
+  display: block;
 }
 #coverage {
   text-align: right;
@@ -1023,9 +1164,7 @@ dialog form {
 #postcode {
   scroll-margin-block-start: var(--space-10);
 }
-#local strong {
-  overflow-wrap: anywhere;
-}
+
 #pro-update:not(:empty),
 #alarm:not(:empty) {
   grid-column: 1/-1;
@@ -1141,6 +1280,9 @@ footer [aria-current] {
 .guide .source time {
   white-space: normal;
 }
+.guide p.source {
+  display: block;
+}
 .guide .readings,
 .guide p {
   max-width: 68ch;
@@ -1189,9 +1331,9 @@ footer [aria-current] {
 .guide tbody tr + tr {
   border-top: var(--rule);
 }
-@media (max-width: 56rem) {
+@container (width <= 56rem) {
   .directory {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
     column-gap: var(--space-04);
   }
   .questions {
@@ -1208,9 +1350,6 @@ footer [aria-current] {
   .matrix th:first-child {
     min-width: 13ch;
     max-width: 17ch;
-  }
-  .directory a {
-    padding-block: var(--space-02);
   }
 }
 @media (max-width: 40rem) {

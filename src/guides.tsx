@@ -1,7 +1,7 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
-import { price, time } from "./chart.ts";
-import type { Snapshot } from "./data.ts";
+import { day, price, stampDate, sterling } from "./chart.ts";
+import { capExpiry, type Snapshot } from "./data.ts";
 import { bmrs, home, market, neso, retail, type Guide } from "./discovery.ts";
 import { january, regionalCaps, type RegionalCap } from "./rates.ts";
 import { documentHtml } from "./site.tsx";
@@ -52,7 +52,7 @@ function OfgemSources() {
 function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; region?: RegionalCap }) {
   const p = s.current;
   const cap = region?.electricityUnitPence ?? s.cap;
-  const gap = p && region ? Math.round((p.penceKwh - cap) * 1000) / 1000 : null;
+  const gap = p && p.penceKwh > 0 && region && !s.capExpired ? Math.round((p.penceKwh - cap) * 1000) / 1000 : null;
   return (
     <section class={lead ? "lead" : "context"}>
       {lead ? <h1>UK wholesale electricity price today</h1> : <h2>GB wholesale electricity</h2>}
@@ -78,8 +78,9 @@ function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; r
             </p>
           ) : (
             <p>
+              {p.penceKwh < 0 && "The wholesale price is negative. "}
               <data>
-                £{price(p.gbpMwh)}
+                {sterling(p.gbpMwh)}
                 <small>/MWh</small>
               </data>{" "}
               on the Great Britain market.
@@ -88,7 +89,7 @@ function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; r
           <p class="source">
             <a href={bmrs}>Elexon BMRS</a>,{" "}
             <time datetime={p.start}>
-              {p.start.slice(0, 10)} {settlement(p.start)}
+              {day(p.start)} {settlement(p.start)}
             </time>
           </p>
         </>
@@ -97,7 +98,9 @@ function Wholesale({ s, lead = false, region }: { s: Snapshot; lead?: boolean; r
           GB wholesale price unavailable from <a href={bmrs}>Elexon BMRS</a>.
         </p>
       )}
-      {region ? (
+      {s.capExpired ? (
+        lead && <p class="delay">{capExpiry}</p>
+      ) : region ? (
         <p>The retail rate includes network and other costs.</p>
       ) : (
         <p>
@@ -181,6 +184,7 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
       <div>
         <section class="lead">
           <h1>{r.name} energy price cap, January 2027</h1>
+          {s.capExpired && <p class="delay">{capExpiry}</p>}
           <p>{regionalLead(r)}</p>
           <p class="figure">
             <data>
@@ -240,7 +244,7 @@ function RegionGuide({ region: r, s }: { region: RegionalCap; s: Snapshot }) {
               <p class="source">
                 <a href={neso}>NESO Carbon Intensity</a>,{" "}
                 <time datetime={area.time}>
-                  {area.time.slice(0, 10)} {settlement(area.time)}
+                  {day(area.time)} {settlement(area.time)}
                 </time>
               </p>
             </>
@@ -278,6 +282,7 @@ function CapGuide({ s }: { s: Snapshot }) {
     <main>
       <section class="lead">
         <h1>Ofgem energy price cap Q1 2027</h1>
+        {s.capExpired && <p class="delay">{capExpiry}</p>}
         <p class="figure">
           <data>
             £2,166<small>/yr</small>
@@ -371,9 +376,7 @@ function MarketGuide({ s }: { s: Snapshot }) {
               </p>
               <p class="source">
                 Elexon BMRS, {coverage && coverage + " as of "}
-                <time datetime={s.at}>
-                  {s.at.slice(0, 10)} {time(s.at)} UTC
-                </time>
+                <time datetime={s.at}>{stampDate(s.at)} UTC</time>
               </p>
               <table>
                 <caption>Recent settlements, newest first</caption>
@@ -388,9 +391,7 @@ function MarketGuide({ s }: { s: Snapshot }) {
                   {points.slice(0, 12).map((p) => (
                     <tr>
                       <td>
-                        <time datetime={p.start}>
-                          {p.start.slice(5, 10)} {time(p.start)}
-                        </time>
+                        <time datetime={p.start}>{stampDate(p.start)}</time>
                       </td>
                       <td>{price(p.penceKwh)}</td>
                       <td>{price(p.gbpMwh)}</td>
@@ -435,12 +436,7 @@ function WindGuide({ s }: { s: Snapshot }) {
         <WindReading s={s} />
         <WindFarms s={s} />
         <p class="source">
-          <a href={bmrs}>Elexon BMRS</a>, BOALF and PN{" "}
-          {v && (
-            <time datetime={v.to}>
-              {v.to.slice(0, 10)} {time(v.to)} UTC
-            </time>
-          )}
+          <a href={bmrs}>Elexon BMRS</a>, BOALF and PN {v && <time datetime={v.to}>{stampDate(v.to)} UTC</time>}
         </p>
       </section>
       <section class="context">
@@ -458,7 +454,7 @@ function WindGuide({ s }: { s: Snapshot }) {
           {v?.benchmarkAt && v.benchmarkGbpMwh !== null ? (
             <>
               We estimate the hourly value by multiplying the average reduction in MW by{" "}
-              <data>£{price(v.benchmarkGbpMwh)}/MWh</data>, the Elexon market price for{" "}
+              <data>{sterling(v.benchmarkGbpMwh)}/MWh</data>, the Elexon market price for{" "}
               <time datetime={v.benchmarkAt}>{settlement(v.benchmarkAt)}</time>.{" "}
             </>
           ) : (
@@ -560,12 +556,13 @@ export function guide(page: Guide, s: Snapshot) {
   );
 }
 
-export function notFound() {
+export function notFound(region: boolean) {
+  const title = region ? "Region not found" : "Page not found";
   return documentHtml(
-    { title: "Region not found", description: "Choose a GB electricity region.", trail: [], readings: [] },
+    { title, description: "Find the live dashboard and regional electricity rates.", trail: [], readings: [] },
     <main>
       <section>
-        <h1>Region not found</h1>
+        <h1>{title}</h1>
         <p>
           Choose one of the 14 GB regions below or return to the <a href="/">live dashboard</a>.
         </p>

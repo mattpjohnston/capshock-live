@@ -54,6 +54,7 @@ export async function storeSettlements(db: D1Database, records: SettlementInput[
   if (!result.success) throw new Error("Settlement archive write failed.");
 }
 
+export type Archive = Awaited<ReturnType<typeof history>>;
 export async function history(db: D1Database, range: HistoryRange, now: number) {
   const expected = periods[range];
   const to = periodStart(now) + halfHour;

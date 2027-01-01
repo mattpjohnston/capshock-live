@@ -1,8 +1,12 @@
 import { heldEnergy, instructions, notifications } from "./curtailment.ts";
+import { unitId } from "./wind-farms.ts";
 import { halfHour, iso, minute, periodStart, storeSettlements, type SettlementInput } from "./archive.ts";
 
 // GB average Direct Debit electricity unit rate, Ofgem, Jan to Mar 2027.
-export const cap = 32.69;
+const cap = 32.69;
+const capEndsOn = "2027-03-31";
+const lastDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" }).format(Date.parse(capEndsOn));
+export const capExpiry = `The January Ofgem cap ended on ${lastDay}.`;
 export const source =
   "https://www.ofgem.gov.uk/your-energy-supply/your-energy-bill/energy-price-cap-unit-rates-and-standing-charges";
 const elexon = "https://data.elexon.co.uk/bmrs/api/v1/";
@@ -33,12 +37,12 @@ function numeric(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-async function read(url: string, cf?: RequestInitCfProperties): Promise<unknown> {
+async function read(url: string, cf?: RequestInitCfProperties, rejected: unknown = null): Promise<unknown> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(4500), redirect: "error", ...(cf && { cf }) });
     if (!response.ok) {
       await response.body?.cancel();
-      return null;
+      return response.status === 400 || response.status === 404 ? rejected : null;
     }
     return await response.json();
   } catch {
@@ -173,14 +177,14 @@ function region(
   return { name, dno, forecast, mix, time };
 }
 export async function lookup(postcode: string) {
-  const row = data(await read(neso + "regional/postcode/" + postcode));
-  if (!row || typeof row["shortname"] !== "string" || typeof row["dnoregion"] !== "string") return null;
+  const value = await read(neso + "regional/postcode/" + postcode, undefined, { data: [] });
+  if (object(value) && Array.isArray(value["data"]) && !value["data"].length) return { regionid: null };
+  const row = data(value);
+  const id = row?.["regionid"];
+  if (!row || !numeric(id) || !Number.isInteger(id) || id < 1 || id > 14) return null;
   const reading = data(row);
-  const id = row["regionid"];
   return {
-    name: row["shortname"],
-    dno: row["dnoregion"],
-    regionid: numeric(id) && Number.isInteger(id) && id >= 1 && id <= 14 ? id : null,
+    regionid: id,
     ...(region(row, reading, reading?.["from"], Date.now()) ?? { forecast: null, mix: [], time: null }),
   };
 }
@@ -243,13 +247,18 @@ async function curtailment(now: number, withArchive: boolean, withReference: boo
         cacheEverything: true,
         cacheTtl: 60,
       });
-      const plans = object(response) ? rows(response["data"]).filter((row) => units.has(String(row["bmUnit"]))) : [];
+      const plans = object(response)
+        ? rows(response["data"]).filter((row) => {
+            const unit = unitId(row);
+            return unit && units.has(unit);
+          })
+        : [];
       return { start, accepted, plans };
     }),
   ]);
   const units = new Map<string, { name: string | null; fuel: string | null }>();
   for (const row of rows(reference)) {
-    const unit = row["elexonBmUnit"];
+    const unit = unitId(row);
     const fuel = row["fuelType"];
     const name = row["bmUnitName"];
     if (typeof unit === "string")
@@ -459,6 +468,7 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
   const latest = settlements.at(-1);
   const current = latest && recent(latest.start, now, 90) ? latest : null;
   const price = current?.penceKwh ?? null;
+  const capExpired = gbDate.format(now) > capEndsOn;
   const national = data(areas);
   const regions = rows(national?.["regions"]).flatMap((row) => {
     const id = row["regionid"];
@@ -469,9 +479,11 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
   return {
     at: iso(now),
     cap,
+    capEndsOn,
+    capExpired,
     price,
     current,
-    deltaPercent: price === null ? null : (100 * (price - cap)) / cap,
+    deltaPercent: price === null || capExpired ? null : (100 * (price - cap)) / cap,
     prices: settlements.filter((p) => Date.parse(p.start) >= midnight),
     rollingPrices: settlements.filter((p) => Date.parse(p.start) > periodStart(now) - day),
     fuel: generation(fuel, now),
@@ -486,7 +498,7 @@ export type Snapshot = Awaited<ReturnType<typeof collect>>;
 export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Database): Promise<Snapshot> {
   const now = Date.now();
   const cache = typeof caches === "undefined" ? null : caches.default;
-  const key = origin + "/api/snapshot?wave=3&minute=" + Math.floor(now / minute);
+  const key = origin + "/api/snapshot?wave=4&minute=" + Math.floor(now / minute);
   const hit = await cache?.match(key).catch(() => undefined);
   if (hit) return hit.json<Snapshot>();
   const result = await collect(now, ctx, db);
@@ -505,7 +517,20 @@ export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Da
 }
 
 export function csv(s: Snapshot) {
-  const byTime = s.prices.map((p) => ["MID", p.start, p.period, p.gbpMwh, p.penceKwh, "", "", "", "", "", "", ""]);
+  const byTime = s.rollingPrices.map((p) => [
+    "MID",
+    p.start,
+    p.period,
+    p.gbpMwh,
+    p.penceKwh,
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+  ]);
   const fuel = s.fuel?.mix.map((m) => ["FUELINST", s.fuel?.time, "", "", "", m.name, m.mw, "", "", "", "", ""]) ?? [];
   const value = s.turnDown;
   const estimates = value
