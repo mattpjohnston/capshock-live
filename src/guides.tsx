@@ -2,7 +2,7 @@ import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import { utcDate, day, price, stampDate, sterling, time } from "./chart.ts";
 import { capExpiry, type Snapshot } from "./data.ts";
-import { bmrs, home, market, neso, retail, type Guide } from "./discovery.ts";
+import { bmrs, home, market, neso, pageModified, retail, type Guide } from "./discovery.ts";
 import { january, regionalCaps, type RegionalCap } from "./rates.ts";
 import { documentHtml } from "./site.tsx";
 import { coverageHint, mix, settlement, wholesaleReadings } from "./view.ts";
@@ -479,12 +479,13 @@ function WindGuide({ s }: { s: Snapshot }) {
 
 export function guide(page: Guide, s: Snapshot) {
   const trail = [home, page];
+  const modified = pageModified(page, s);
   const title = page.name + ", CapShock Live";
   if ("dnoId" in page) {
     return documentHtml(
       {
         title: page.name + " energy price cap Q1 2027, CapShock Live",
-        modified: s.at,
+        modified,
         description: regionalRate(page),
         trail: [home, retail, page],
         readings: [
@@ -505,7 +506,7 @@ export function guide(page: Guide, s: Snapshot) {
     return documentHtml(
       {
         title,
-        modified: s.at,
+        modified,
         trail,
         description:
           "Compare capped electricity and gas rates in all 14 GB regions from January to March 2027. The typical annual bill rises 26% to £2,166.",
@@ -521,7 +522,7 @@ export function guide(page: Guide, s: Snapshot) {
     return documentHtml(
       {
         title,
-        modified: s.at,
+        modified,
         coverage: s.rollingPrices[0] ? s.rollingPrices[0].start + "/" + s.at : s.at,
         trail,
         description:
@@ -534,7 +535,7 @@ export function guide(page: Guide, s: Snapshot) {
   return documentHtml(
     {
       title,
-      modified: s.at,
+      modified,
       coverage: s.turnDown ? s.turnDown.from + "/" + s.turnDown.to : s.at,
       trail,
       description:

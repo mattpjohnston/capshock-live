@@ -1,7 +1,7 @@
 import { raw } from "hono/html";
 import { renderToString } from "hono/jsx/dom/server";
 import { credits, documentHtml, logo } from "./site.tsx";
-import { bmrs, home, neso, origin } from "./discovery.ts";
+import { bmrs, home, neso, origin, pageModified } from "./discovery.ts";
 import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 import { january } from "./rates.ts";
 import { emailPattern, postcodePattern } from "./inputs.ts";
@@ -204,7 +204,7 @@ export function page(
       title: "CapShock Live, GB wholesale electricity and fuel mix",
       description:
         "Follow half-hourly GB wholesale electricity prices, the January 2027 Ofgem cap, generation and grid bottlenecks.",
-      modified: s.at,
+      modified: pageModified(home, s, archive),
       trail: [home],
       readings: [{ name: "January 2027 electricity cap", value: s.cap, unitText: "p/kWh" }, ...wholesaleReadings(s)],
     },

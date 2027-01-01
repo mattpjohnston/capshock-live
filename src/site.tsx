@@ -64,6 +64,7 @@ function structured(page: Page, url: string) {
       inLanguage: "en-GB",
       isPartOf: site,
       mainEntity: data,
+      dateModified: page.modified,
       ...(hasTrail ? { breadcrumb: crumbs } : {}),
     },
     {

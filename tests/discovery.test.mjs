@@ -26,19 +26,23 @@ const regions = [
 const paths = ["/", cap, market, wind, ...regions];
 const mainText = (html) => html.split("<main>")[1].replace(/<[^>]+>/g, "");
 
+function graph(html) {
+  const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)[1]);
+  return Object.fromEntries(ld["@graph"].map((node) => [node["@type"], node]));
+}
+
 await test("the published iframe and its structured data identify the canonical dashboard without scripts", async (t) => {
   setup(t);
   const home = await (await get("/?range=7d&postcode=EH1")).text();
   const snippet = home.match(/<textarea[^>]*>(.*?)<\/textarea>/s)[1];
   assert.ok(snippet.includes('src="' + origin + '/embed?range=7d"'));
   const embed = await (await get("/embed?range=7d")).text();
+  const frame = graph(embed);
+  const dashboard = graph(home);
   for (const type of ["WebPage", "Dataset"]) {
-    const entity = (html) =>
-      JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])["@graph"].find(
-        (node) => node["@type"] === type,
-      );
-    assert.equal(entity(embed).name, entity(home).name);
-    assert.equal(entity(embed)["@id"], entity(home)["@id"]);
+    assert.equal(frame[type].name, dashboard[type].name);
+    assert.equal(frame[type]["@id"], dashboard[type]["@id"]);
+    assert.equal(frame[type].dateModified, dashboard[type].dateModified);
   }
 });
 
@@ -79,12 +83,13 @@ await test("each public page has a unique canonical, social cards, connected str
       assert.ok(head.includes('"' + tag + '" content="'), path + " " + tag);
     assert.ok(head.includes('property="og:url" content="' + url + '"'));
     assert.doesNotMatch(head, /FAQPage|ref=link/);
-    const ld = JSON.parse(head.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)[1]);
-    const nodes = Object.fromEntries(ld["@graph"].map((n) => [n["@type"], n]));
+    const nodes = graph(head);
     for (const type of ["Organization", "WebSite", "WebPage", "Dataset"]) assert.ok(nodes[type], type);
     assert.equal(nodes.WebPage.url, url);
     assert.equal(nodes.WebPage.mainEntity["@id"], nodes.Dataset["@id"]);
-    assert.equal(nodes.Dataset.dateModified, "2026-12-28T17:45:00Z");
+    const expected = path === "/" || path === wind ? "17:45" : path === market ? "17:40" : "17:00";
+    assert.equal(nodes.Dataset.dateModified, "2026-12-28T" + expected + ":00Z", path);
+    assert.equal(nodes.WebPage.dateModified, nodes.Dataset.dateModified, path);
     if (path === "/" || regions.includes(path)) {
       assert.equal(nodes.Dataset.temporalCoverage, "2026-10-01/2027-03-31");
       for (const [source, terms] of [
@@ -150,7 +155,7 @@ await test("a zero Scottish forecast explains the reported sources even when win
   assert.match(html, /0 gCO₂\/kWh.*88% wind and 12% nuclear.*no direct CO₂ emissions/);
 });
 
-await test("crawl files agree with the public directory and latest D1 update", async (t) => {
+await test("crawl files agree with the public directory", async (t) => {
   setup(t);
   const robots = await (await get("/robots.txt")).text();
   for (const bot of [
@@ -172,25 +177,84 @@ await test("crawl files agree with the public directory and latest D1 update", a
   for (const p of [...paths, "/api/snapshot", "/api/export.json", "/api/export.csv"])
     assert.ok(index.includes(origin + p), p);
   for (const source of ["Ofgem", "Elexon BMRS", "NESO"]) assert.ok(index.includes(source));
-  const db = database(t);
-  const sitemap = async () => {
-    const r = await get("/sitemap.xml", { ALERTS: db });
-    assert.match(r.headers.get("content-type"), /xml/);
-    const xml = await r.text();
-    assert.match(xml, /www.sitemaps.org\/schemas\/sitemap\/0.9/);
-    const rows = [...xml.matchAll(/<loc>([^<]+)<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/g)];
-    assert.equal(rows.length, 18);
-    assert.deepEqual(new Set(rows.map((row) => row[1])), new Set(paths.map((p) => origin + p)));
-    return rows.map((row) => row[2]);
+  const entries = await sitemapDates();
+  assert.equal(entries.size, 18);
+  assert.deepEqual(new Set(entries.keys()), new Set(paths.map((p) => origin + p)));
+});
+
+async function sitemapDates(env) {
+  const r = await get("/sitemap.xml", env);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-type"), /xml/);
+  const xml = await r.text();
+  assert.match(xml, /www.sitemaps.org\/schemas\/sitemap\/0.9/);
+  const rows = [...xml.matchAll(/<loc>([^<]+)<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/g)];
+  assert.equal(rows.length, 18);
+  return new Map(rows.map((row) => [row[1], row[2]]));
+}
+
+await test("sitemap and graph follow only the readings shown on each page", async (t) => {
+  const from = "2026-12-28T17:30Z";
+  const forecast = {
+    regionid: 13,
+    shortname: "London",
+    dnoregion: "UKPN",
+    intensity: { forecast: 51 },
+    generationmix: [{ fuel: "gas", perc: 60 }],
   };
-  assert.ok((await sitemap()).every((s) => Date.parse(s) === Date.now()));
-  const updated = "2026-12-28T17:40:02.001Z";
+  const quote = { ...mid };
+  const samples = ["WIND", "CCGT", "NUCLEAR"].map((fuelType) => ({
+    fuelType,
+    generation: 500,
+    publishTime: "2026-12-28T17:40:00Z",
+  }));
+  setup(t, { FUELINST: samples, MID: [quote], regional: { data: [{ from, regions: [forecast] }] } });
+  const db = database(t);
+  const env = { ALERTS: db };
+  const check = async (expected) => {
+    const dates = await sitemapDates(env);
+    for (const [path, stamp] of Object.entries(expected)) {
+      const date = "2026-12-28T" + stamp + ":00Z";
+      assert.equal(dates.get(origin + path), date, path);
+      const nodes = graph(await (await get(path, env)).text());
+      assert.equal(nodes.Dataset.dateModified, date, path);
+      assert.equal(nodes.WebPage.dateModified, date, path);
+    }
+  };
+  const london = "/region/london";
+  const unchanged = { [london]: "17:30", "/region/yorkshire": "17:00", [cap]: "17:00", [market]: "17:40" };
+  await check({ ...unchanged, "/": "17:45", [wind]: "17:45" });
   db.prepare(
-    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,'MID',?)",
-  )
-    .bind(updated)
-    .run();
-  assert.ok((await sitemap()).every((s) => s === updated));
+    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,'MID','2026-12-28T17:45:02.001Z')",
+  ).run();
+  t.mock.timers.tick(40000);
+  await check({ ...unchanged, "/": "17:45", [wind]: "17:45" });
+  t.mock.timers.tick(20000);
+  await check({ ...unchanged, "/": "17:46", [wind]: "17:46" });
+  quote.startTime = "2026-12-28T17:30:00Z";
+  await check({ [cap]: "17:30", "/region/yorkshire": "17:30", [market]: "17:40" });
+  for (const sample of samples) sample.publishTime = "2026-12-28T17:45:00Z";
+  await check({ [cap]: "17:30", [market]: "17:45", [wind]: "17:46" });
+});
+
+await test("a missing feed never makes unchanged data look new", async (t) => {
+  setup(t, { MID: null, BOALF: null, intensity: null, FUELINST: null, regional: null });
+  const first = await sitemapDates();
+  t.mock.timers.tick(3600000);
+  assert.deepEqual(await sitemapDates(), first);
+  for (const path of ["/", market, cap, wind, "/region/london"]) {
+    const { Dataset } = graph(await (await get(path)).text());
+    assert.equal(Dataset.dateModified, first.get(origin + path));
+    assert.ok(Date.parse(Dataset.dateModified) < Date.parse(mid.startTime));
+  }
+  const db = database(t);
+  db.prepare(
+    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,82,'MID','2026-12-28T17:45:02.001Z')",
+  ).run();
+  const dates = await sitemapDates({ ALERTS: db });
+  assert.equal(dates.get(origin + "/"), mid.startTime);
+  assert.equal(graph(await (await get("/", { ALERTS: db })).text()).Dataset.dateModified, mid.startTime);
+  assert.equal(dates.get(origin + market), first.get(origin + market));
 });
 
 await test("live hubs distinguish the retail bill, previous-day negative quotes and zero wind", async (t) => {

@@ -97,7 +97,11 @@ export default {
     if (path === "/llms.txt") return new Response(llms);
     if (path === "/sitemap.xml") {
       try {
-        return new Response(await sitemap(env.ALERTS), {
+        const [s, archive] = await Promise.all([
+          snapshot(url.origin, ctx, env.ALERTS),
+          env.ALERTS ? history(env.ALERTS, "24h", Date.now()).catch(() => null) : null,
+        ]);
+        return new Response(sitemap(s, archive), {
           headers: { "Content-Type": "application/xml; charset=utf-8" },
         });
       } catch {
