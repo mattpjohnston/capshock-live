@@ -59,7 +59,7 @@ async function refresh() {
     if (freshness) freshness.textContent = "last recorded";
     statusNode().className = "delayed";
     select("#status strong").textContent = "Stale";
-    for (const stamp of document.querySelectorAll("time[data-age]")) stamp.textContent = stamp.title;
+    select("[data-age]")?.remove();
     select("#offline").textContent = "Refresh failed. Showing the last snapshot. We'll try again in a minute.";
   } finally {
     updating = false;
@@ -73,12 +73,8 @@ window.addEventListener("online", () => void refresh());
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.dataset.open === "exports") {
-    select("#copied").textContent = "";
-    const frame = select("#frame");
-    frame.value = frame.defaultValue.replace("https://capshock.live", location.origin);
-  }
   if (button.dataset.open) {
+    if (button.dataset.open === "exports") select("#copied").textContent = "";
     if (button.dataset.open === "share") {
       select("#share [role=status]").textContent = "";
       select("#share img").src = "/api/card.svg?at=" + encodeURIComponent(statusNode().dataset.at);

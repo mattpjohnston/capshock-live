@@ -7,6 +7,8 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { database } from "./database.mjs";
 import { setup, get, mid, worker } from "./feeds.mjs";
 
+const publicOrigin = "https://capshock-live.matthewjohnston89.workers.dev";
+
 async function checkAccessibility(page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
   assert.deepEqual(
@@ -27,24 +29,27 @@ async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true) {
   page.on("pageerror", (err) => errors.push(err.message));
   setup(t, feeds);
   let offline = false;
-  await page.route("https://capshock.live/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (offline) return route.abort();
-    if (/^\/(?:app.js|plot.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
-      return route.fulfill({ path: "public" + url.pathname });
-    }
-    const response = await get(url.pathname + url.search, env, {
-      method: req.method(),
-      headers: await req.allHeaders(),
-      body: req.postData(),
-    });
-    return route.fulfill({
-      status: response.status,
-      headers: Object.fromEntries(response.headers),
-      body: await response.text(),
-    });
-  });
+  await page.route(
+    (url) => ["https://capshock.live", publicOrigin].includes(url.origin),
+    async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (offline) return route.abort();
+      if (/^\/(?:app.js|plot.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
+        return route.fulfill({ path: "public" + url.pathname });
+      }
+      const response = await get(url.pathname + url.search, env, {
+        method: req.method(),
+        headers: await req.allHeaders(),
+        body: req.postData(),
+      });
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+  );
   return {
     page,
     errors,
@@ -300,6 +305,8 @@ await test("unknown pages have an HTML route home and unknown ranges default to 
   assert.equal(missing.status(), 404);
   assert.match(missing.headers()["content-type"], /text\/html/);
   assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Page not found");
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute("content"), "noindex");
+  assert.equal(await page.locator('link[rel="canonical"]').count(), 0);
   assert.equal(await page.locator("footer [aria-current]").count(), 0);
   await page
     .getByRole("main")
@@ -318,11 +325,12 @@ await test("the first screen explains wholesale and the January rise, with one r
   await page.goto("https://capshock.live/");
   const title = await page.getByRole("heading", { level: 1 }).innerText();
   assert.match(title, /live GB wholesale electricity price/i);
-  assert.match(title, /Ofgem/);
-  assert.match(title, /26%/);
-  assert.match(title, /1 January 2027/);
+  assert.match(
+    title,
+    /17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
+  );
+  assert.match(title, /\.\s+Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%\./);
   const text = await page.getByRole("main").innerText();
-  assert.match(title, /78% below the retail rate/);
   assert.match(text, /Wholesale only/);
   assert.equal(text.match(/32\.69\s*p\/kWh/g)?.length, 1);
   assert.equal(await page.getByRole("button", { name: /waitlist/i }).count(), 1);
@@ -449,6 +457,7 @@ await test("share card labels the price directly and gives wind held back in GW"
   const text = await card.textContent();
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
+  assert.ok(await card.getByText(publicOrigin, { exact: true }).isVisible());
   assert.doesNotMatch(text, /Grid instructions|in 30 min/);
   const price = await page.getByText(/7\.23 p\/kWh/).boundingBox();
   const qualifier = await page.getByText("Wholesale only", { exact: true }).boundingBox();
@@ -498,8 +507,8 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
       .waitFor();
     await button("Export").click();
     const field = page.getByLabel("Live iframe");
+    assert.ok((await field.inputValue()).includes('src="' + publicOrigin + '/embed"'));
     const fit = await field.evaluate((el) => {
-      el.value = el.value.replace(location.origin, "https://capshock-live.matthewjohnston89.workers.dev");
       return (
         el.scrollWidth <= el.clientWidth &&
         el.scrollHeight <= el.clientHeight &&
@@ -754,12 +763,23 @@ await test("without JavaScript the dashboard exposes its table, regional directo
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("https://capshock.live/");
   assert.ok(await page.locator("#settlements").isVisible());
+  for (const [source, url, stamp] of [
+    [/Elexon BMRS/, "https://bmrs.elexon.co.uk/", "17:40 UTC"],
+    [/NESO/, "https://carbonintensity.org.uk/", "17:00–17:30 UTC"],
+  ]) {
+    const link = page.getByRole("main").getByRole("link", { name: source });
+    assert.ok(await link.isVisible());
+    assert.equal(await link.getAttribute("href"), url);
+    assert.ok((await link.innerText()).includes(stamp));
+  }
   assert.equal(await page.getByRole("button").count(), 0);
   assert.equal(await page.getByRole("link", { name: "share card" }).getAttribute("href"), "/api/card.svg");
   await page.getByRole("link", { name: "regional rates table" }).click();
   assert.equal(await page.locator(".matrix tbody tr").count(), 14);
   await page.getByRole("table").getByText("London", { exact: true }).click();
   assert.match(await page.locator("main").innerText(), /33\.08 p\/kWh/);
+  await page.goto(publicOrigin + "/embed");
+  assert.ok(await page.getByRole("link", { name: /full dashboard/i }).isVisible());
 });
 
 await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro return, and reload persistence", async (t) => {
@@ -817,6 +837,44 @@ await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro ret
   assert.deepEqual(errors, []);
 });
 
+await test("iPhone controls stay at least 16px on the dashboard and in every dialog after rotation", async (t) => {
+  const { page } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  const viewport = await page.locator('meta[name="viewport"]').getAttribute("content");
+  assert.doesNotMatch(viewport, /maximum-scale|user-scalable\s*=\s*(?:no|0)/i);
+  const small = [];
+  for (const width of [390, 844]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 390 });
+    const postcode = page.getByLabel(/Enter your GB postcode/);
+    await postcode.focus();
+    assert.ok(await postcode.isVisible());
+    for (const action of [
+      null,
+      "Export",
+      "Join alert waitlist",
+      "Share card",
+      "About the price cap",
+      "View technical log",
+    ]) {
+      if (action) await page.getByRole("button", { name: action, exact: true }).click();
+      const scope = action ? page.getByRole("dialog") : page;
+      const controls = scope.locator(":is(input, select, textarea, button):visible");
+      const sizes = await controls.evaluateAll((nodes) =>
+        nodes.map((el) => [
+          el.id || el.name || el.ariaLabel || el.textContent.trim(),
+          parseFloat(getComputedStyle(el).fontSize),
+        ]),
+      );
+      assert.ok(sizes.length, action);
+      if (action === "Export") assert.ok(await scope.getByLabel("Live iframe").isVisible());
+      for (const [name, size] of sizes)
+        if (size < 16) small.push(`${width}px ${action ?? "dashboard"} ${name} = ${size}px`);
+      if (action) await page.keyboard.press("Escape");
+    }
+  }
+  assert.deepEqual(small, []);
+});
+
 await test("the headline leads the page, controls fit a fingertip and doubled text reflows", async (t) => {
   const { page } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london });
   await page.goto("https://capshock.live/?postcode=SW1A");
@@ -872,10 +930,17 @@ await test("the exported iframe fits all licence credits without scrolling on a 
   await page.goto("https://capshock.live/");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const snippet = await page.getByLabel("Live iframe").inputValue();
-  await page.setContent("<style>body {margin:0}iframe{border:0}</style>" + snippet);
+  await page.route("https://news.example/", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<style>body {margin:0}iframe{border:0}</style>" + snippet }),
+  );
+  await page.goto("https://news.example/");
   const frame = page.frameLocator("iframe");
   const credits = frame.getByRole("contentinfo");
   await credits.waitFor();
+  const dashboardLink = frame.getByRole("link", { name: /full dashboard/i });
+  assert.ok(await dashboardLink.isVisible());
+  assert.equal(await dashboardLink.evaluate((el) => el.href), publicOrigin + "/");
+  assert.equal(await dashboardLink.getAttribute("target"), "_blank");
   await credits.evaluate(() => document.fonts.ready);
   for (const width of [640, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });

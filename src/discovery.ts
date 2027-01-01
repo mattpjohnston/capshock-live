@@ -1,7 +1,9 @@
+import { iso, minute, type Archive } from "./archive.ts";
+import type { Snapshot } from "./data.ts";
 import { january, regionalCaps } from "./rates.ts";
 
 export const origin = "https://capshock-live.matthewjohnston89.workers.dev";
-export const home = { path: "/", name: "Live dashboard" };
+export const home = { path: "/", name: "Live dashboard" } as const;
 export const retail = { path: "/ofgem-price-cap-q1-2027", name: "Ofgem price cap Q1 2027" } as const;
 export const market = {
   path: "/uk-wholesale-electricity-price-today",
@@ -52,13 +54,34 @@ export const llms = [
   "",
 ].join("\n");
 
-export async function sitemap(db: D1Database | undefined) {
-  const updated = await db?.prepare("SELECT MAX(updated_at) AS latest FROM settlement_periods").first<string>("latest");
-  const lastmod = new Date(updated ?? Date.now()).toISOString();
+// The guides and Q1 tables first appeared on 28 December. A failed feed
+// supplies no new evidence of a change, even when the snapshot is fresh.
+function latest(...times: (string | undefined)[]) {
+  return iso(Math.max(Date.parse("2026-12-28"), ...times.filter((value) => value !== undefined).map(Date.parse)));
+}
+
+export function pageModified(page: Guide | typeof home, s: Snapshot, archive: Archive | null = null) {
+  if ("nesoId" in page) {
+    const forecast = s.regions.find((area) => area.regionid === page.nesoId);
+    return latest(s.current?.start, forecast?.time);
+  }
+  if (page.path === retail.path) return latest(s.current?.start);
+
+  // The rolling wind interval is displayed to the minute, even at zero.
+  const windEnd = s.turnDown ? iso(Math.floor(Date.parse(s.turnDown.to) / minute) * minute) : undefined;
+  if (page.path === wind.path) return latest(windEnd, s.turnDown?.windMwh ? s.fuel?.time : undefined);
+
+  const marketTime = latest(s.rollingPrices.at(-1)?.start, s.fuel?.time, s.carbon?.time);
+  if (page.path === market.path) return marketTime;
+  const archivedPrice = archive?.points.findLast((row) => row.price_gbp_mwh !== null);
+  return latest(marketTime, archivedPrice?.start_time, windEnd, s.constraints?.[0]?.time);
+}
+
+export function sitemap(s: Snapshot, archive: Archive | null) {
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     pages
-      .map(({ path }) => "<url><loc>" + origin + path + "</loc><lastmod>" + lastmod + "</lastmod></url>")
+      .map((page) => `<url><loc>${origin}${page.path}</loc><lastmod>${pageModified(page, s, archive)}</lastmod></url>`)
       .join("\n") +
     "\n</urlset>\n"
   );

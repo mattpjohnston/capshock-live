@@ -74,6 +74,28 @@ await test("ofgem rates match all 14 distribution regions with a fresh or absent
   }
 });
 
+await test("each regional guide opens with the quarter, local Direct Debit rate and daily charge", async (t) => {
+  setup(t);
+  for (const [postcode, , , unit, standing] of cases) {
+    const { name, cap } = await (await regional(postcode)).json();
+    const guide = await (await get(cap.path)).text();
+    const lead = guide
+      .split("</h1>")[1]
+      .match(/<p[^>]*>(.*?)<\/p>/s)[1]
+      .replace(/<[^>]+>/g, "");
+    const first = lead.split(/\.\s/)[0];
+    for (const detail of [
+      "Q1 2027",
+      name,
+      "Direct Debit",
+      unit.toFixed(2) + " p/kWh",
+      "standing charge",
+      standing.toFixed(2) + " p/day",
+    ])
+      assert.ok(first.includes(detail), name + " missing " + detail);
+  }
+});
+
 await test("a border district keeps one price region and never shows another network's forecast", async (t) => {
   setup(t, { TD15: nesoRegion(4, sample) });
   for (const available of [true, false]) {
