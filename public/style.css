@@ -1082,6 +1082,7 @@ body.embed {
   gap: var(--space-01);
 }
 .range a,
+.cap a,
 footer a,
 #local a,
 #spread a,
@@ -1377,7 +1378,7 @@ footer [aria-current] {
   .guide span:has(> a[href="/#postcode"]),
   .dashboard header nav,
   .switch,
-  .secondary,
+  .dashboard .secondary,
   [data-open],
   #lookup {
     display: none;

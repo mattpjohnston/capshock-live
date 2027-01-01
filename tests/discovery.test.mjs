@@ -25,6 +25,35 @@ const regions = [
 ].map((name) => "/region/" + name);
 const paths = ["/", cap, market, wind, ...regions];
 
+await test("the published iframe and its structured data identify the canonical dashboard without scripts", async (t) => {
+  setup(t);
+  const home = await (await get("/?range=7d&postcode=EH1")).text();
+  const snippet = home.match(/<textarea[^>]*>(.*?)<\/textarea>/s)[1];
+  assert.ok(snippet.includes('src="' + origin + '/embed?range=7d"'));
+  const embed = await (await get("/embed?range=7d")).text();
+  for (const type of ["WebPage", "Dataset"]) {
+    const entity = (html) =>
+      JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1])["@graph"].find(
+        (node) => node["@type"] === type,
+      );
+    assert.equal(entity(embed).name, entity(home).name);
+    assert.equal(entity(embed)["@id"], entity(home)["@id"]);
+  }
+});
+
+await test("missing articles and regions serve a noindex HTML 404 with recovery links", async (t) => {
+  setup(t);
+  for (const path of ["/missing-story", "/region/unknown"]) {
+    const response = await get(path, {}, { headers: { Accept: "text/html" } });
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get("content-type"), /^text\/html/);
+    const html = await response.text();
+    assert.match(html, /name="robots" content="noindex"/);
+    assert.match(html, /<main>.*href="\/">live dashboard<\/a>/s);
+    for (const region of regions) assert.ok(html.includes('href="' + region + '"'));
+  }
+});
+
 await test("each public page has a unique canonical, social cards, connected structured data and sibling links", async (t) => {
   setup(t);
   const titles = new Set();
@@ -101,10 +130,6 @@ await test("each public page has a unique canonical, social cards, connected str
   const london = await (await get("/region/london")).text();
   for (const text of ["33.08", "42.88", "11.14", "30.19", "£2,152", "£446", "£1,706", "UK Power Networks"])
     assert.ok(london.split("<main")[1].includes(text), text);
-  const invalid = await get("/region/unknown");
-  assert.equal(invalid.status, 404);
-  assert.match(invalid.headers.get("content-type"), /^text\/html/);
-  assert.match(await invalid.text(), /href="\/"/);
 });
 
 await test("a zero Scottish forecast explains the reported sources even when wind supplies only part of the mix", async (t) => {

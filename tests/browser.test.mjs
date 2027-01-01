@@ -7,6 +7,8 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { database } from "./database.mjs";
 import { setup, get, mid, worker } from "./feeds.mjs";
 
+const publicOrigin = "https://capshock-live.matthewjohnston89.workers.dev";
+
 async function checkAccessibility(page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
   assert.deepEqual(
@@ -27,24 +29,27 @@ async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true) {
   page.on("pageerror", (err) => errors.push(err.message));
   setup(t, feeds);
   let offline = false;
-  await page.route("https://capshock.live/**", async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (offline) return route.abort();
-    if (/^\/(?:app.js|plot.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
-      return route.fulfill({ path: "public" + url.pathname });
-    }
-    const response = await get(url.pathname + url.search, env, {
-      method: req.method(),
-      headers: await req.allHeaders(),
-      body: req.postData(),
-    });
-    return route.fulfill({
-      status: response.status,
-      headers: Object.fromEntries(response.headers),
-      body: await response.text(),
-    });
-  });
+  await page.route(
+    (url) => ["https://capshock.live", publicOrigin].includes(url.origin),
+    async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (offline) return route.abort();
+      if (/^\/(?:app.js|plot.js|style.css|favicon.ico|fonts\/\w+.woff2)$/.test(url.pathname)) {
+        return route.fulfill({ path: "public" + url.pathname });
+      }
+      const response = await get(url.pathname + url.search, env, {
+        method: req.method(),
+        headers: await req.allHeaders(),
+        body: req.postData(),
+      });
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+  );
   return {
     page,
     errors,
@@ -300,6 +305,8 @@ await test("unknown pages have an HTML route home and unknown ranges default to 
   assert.equal(missing.status(), 404);
   assert.match(missing.headers()["content-type"], /text\/html/);
   assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Page not found");
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute("content"), "noindex");
+  assert.equal(await page.locator('link[rel="canonical"]').count(), 0);
   assert.equal(await page.locator("footer [aria-current]").count(), 0);
   await page
     .getByRole("main")
@@ -449,6 +456,7 @@ await test("share card labels the price directly and gives wind held back in GW"
   const text = await card.textContent();
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
+  assert.ok(await card.getByText(publicOrigin, { exact: true }).isVisible());
   assert.doesNotMatch(text, /Grid instructions|in 30 min/);
   const price = await page.getByText(/7\.23 p\/kWh/).boundingBox();
   const qualifier = await page.getByText("Wholesale only", { exact: true }).boundingBox();
@@ -498,8 +506,8 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
       .waitFor();
     await button("Export").click();
     const field = page.getByLabel("Live iframe");
+    assert.ok((await field.inputValue()).includes('src="' + publicOrigin + '/embed"'));
     const fit = await field.evaluate((el) => {
-      el.value = el.value.replace(location.origin, "https://capshock-live.matthewjohnston89.workers.dev");
       return (
         el.scrollWidth <= el.clientWidth &&
         el.scrollHeight <= el.clientHeight &&
@@ -760,6 +768,8 @@ await test("without JavaScript the dashboard exposes its table, regional directo
   assert.equal(await page.locator(".matrix tbody tr").count(), 14);
   await page.getByRole("table").getByText("London", { exact: true }).click();
   assert.match(await page.locator("main").innerText(), /33\.08 p\/kWh/);
+  await page.goto(publicOrigin + "/embed");
+  assert.ok(await page.getByRole("link", { name: /full dashboard/i }).isVisible());
 });
 
 await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro return, and reload persistence", async (t) => {
@@ -910,10 +920,17 @@ await test("the exported iframe fits all licence credits without scrolling on a 
   await page.goto("https://capshock.live/");
   await page.getByRole("button", { name: "Export", exact: true }).click();
   const snippet = await page.getByLabel("Live iframe").inputValue();
-  await page.setContent("<style>body {margin:0}iframe{border:0}</style>" + snippet);
+  await page.route("https://news.example/", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<style>body {margin:0}iframe{border:0}</style>" + snippet }),
+  );
+  await page.goto("https://news.example/");
   const frame = page.frameLocator("iframe");
   const credits = frame.getByRole("contentinfo");
   await credits.waitFor();
+  const dashboardLink = frame.getByRole("link", { name: /full dashboard/i });
+  assert.ok(await dashboardLink.isVisible());
+  assert.equal(await dashboardLink.evaluate((el) => el.href), publicOrigin + "/");
+  assert.equal(await dashboardLink.getAttribute("target"), "_blank");
   await credits.evaluate(() => document.fonts.ready);
   for (const width of [640, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });

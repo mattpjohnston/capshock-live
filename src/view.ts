@@ -1,7 +1,7 @@
 import { raw } from "hono/html";
 import { renderToString } from "hono/jsx/dom/server";
 import { credits, documentHtml, logo } from "./site.tsx";
-import { home } from "./discovery.ts";
+import { home, origin } from "./discovery.ts";
 import { WindFarms, WindReading, windSummary } from "./wind.tsx";
 import { january } from "./rates.ts";
 import { emailPattern, postcodePattern } from "./inputs.ts";
@@ -141,7 +141,7 @@ function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed:
     <div class="table" tabindex="0"><table aria-label="Elexon BMRS wholesale settlements"><caption id="row-count">${series.points.length} ${series.points.length === 1 ? "half-hour" : "half-hours"}, newest first</caption><thead><tr><th>Time UTC</th><th>£/MWh</th><th>p/kWh</th></tr></thead><tbody id="settlements">${rows || '<tr><td colspan="3">No prices in this range</td></tr>'}</tbody></table></div>
     <div id="negative">${negatives.length ? `<span>${negatives.length} negative ${negatives.length === 1 ? "half-hour" : "half-hours"}, low of <data>${price(low)}<small> p/kWh</small></data></span>` : ""}</div>
     <div class="cap"><span id="bill">${s.capExpired ? "Jan–Mar 2027. " : ""}Typical gas and electricity bill <data>£2,166<small>/yr</small></data>, up <data>${embed ? "26<small>%</small>" : "£443"}</data> from <data>£1,723</data> in Oct–Dec 2026</span>
-    <div class="secondary"><button data-open="about">About the price cap ${icon("info")}</button>${embed ? "" : shareButtons}</div></div>
+    <div class="secondary"><button data-open="about">About the price cap ${icon("info")}</button>${embed ? '<a class="link" href="/" target="_blank" rel="noopener">Open full dashboard</a>' : shareButtons}</div></div>
   </section>`;
 }
 const shareButtons = `<button data-open="exports">${icon("download")}<span>Export</span></button><button data-open="share">${icon("share")}<span>Share card</span></button>`;
@@ -184,7 +184,7 @@ function tools(live: boolean, below: number | null | undefined, range: HistoryRa
       "Export grid data",
       `<p>Download the last 24 hours of wholesale prices and the latest fuel mix.</p><div class="buttons"><a class="button" href="/api/export.csv" download>${icon("download")}CSV</a><a class="button" href="/api/export.json" download>${icon("download")}JSON</a></div>
     ${pro ? '<h3>Full settlement archive</h3><div class="buttons"><a class="button" href="/api/pro/export.csv" download>History CSV</a><a class="button" href="/api/pro/export.json" download>History JSON</a></div>' : ""}
-    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="https://capshock.live${embedPath}" width="100%" height="1640"&gt;&lt;/iframe&gt;</textarea></label><div class="embed-tools"><button id="copy-code">${icon("copy")}Copy embed code</button><a href="${embedPath}">Preview embed</a></div><p role="status" id="copied"></p>`,
+    <h3>Journalist embed</h3><label>Live iframe<textarea id="frame" readonly rows="7" wrap="soft">&lt;iframe title="GB electricity grid" src="${origin}${embedPath}" width="100%" height="1640"&gt;&lt;/iframe&gt;</textarea></label><div class="embed-tools"><button id="copy-code">${icon("copy")}Copy embed code</button><a href="${embedPath}">Preview embed</a></div><p role="status" id="copied"></p>`,
     )
   );
 }
@@ -208,7 +208,7 @@ export function page(
     ${embed ? "" : tools(live, threshold, range)}`;
   return documentHtml(
     {
-      title: embed ? "GB electricity grid" : "CapShock Live, GB wholesale electricity and fuel mix",
+      title: "CapShock Live, GB wholesale electricity and fuel mix",
       description:
         "Follow half-hourly GB wholesale electricity prices, the January 2027 Ofgem cap, generation and grid bottlenecks.",
       modified: s.at,
@@ -270,6 +270,6 @@ export function card(s: Snapshot) {
       .join("")}
     ${chart(s, true, series)}
     <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="70" y="508" font-size="18">${stampDate(iso(series.start))}</text><text x="1125" y="508" text-anchor="end" font-size="18">${stampDate(iso(until))}</text></g>
-    <text x="1125" y="616" font-size="28" text-anchor="end">capshock.live</text>
+    <text x="1125" y="592" font-size="22" text-anchor="end">${origin}</text>
     ${credits.map((c, i) => `<text x="70" y="${562 + i * 30}" font-size="18" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
 }
