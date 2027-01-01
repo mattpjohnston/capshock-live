@@ -22,6 +22,7 @@ async function refresh() {
     if (!doc.querySelector("#status")) throw Error();
     for (const id of [
       "quote",
+      "bill",
       "mix",
       "bottlenecks",
       "farms",
@@ -85,9 +86,13 @@ document.addEventListener("click", (event) => {
     document.getElementById(button.dataset.open).showModal();
   }
   if (button.matches(".close")) button.closest("dialog").close();
-  if (button.dataset.view)
-    for (const control of document.querySelectorAll("[data-view]"))
-      control.setAttribute("aria-pressed", String(control === button));
+  if (button.dataset.view) {
+    const url = new URL(location.href);
+    if (button.dataset.view === "table") url.searchParams.set("view", "table");
+    else url.searchParams.delete("view");
+    history.replaceState(null, "", url);
+    syncView(url);
+  }
 });
 
 select("#copy-code")?.addEventListener("click", async () => {
@@ -111,7 +116,10 @@ async function request(path, body, signal) {
   const data = await res.json().catch(() => {
     throw new Error("Service unavailable. Try again later.");
   });
-  if (!res.ok) throw new Error(data.error);
+  if (!res.ok)
+    throw new Error(data?.error || "Service unavailable. Try again later.", {
+      cause: { status: res.status, regulatorUrl: data?.regulatorUrl },
+    });
   return data;
 }
 function message(err) {
@@ -121,13 +129,52 @@ const lookup = select("#lookup");
 const postcode = select("#postcode");
 const district = () => new RegExp(postcode.pattern).exec(postcode.value.trim())?.[1]?.toUpperCase();
 let pendingLookup;
-let lookupTimer;
+const notice = select("#lookup-status");
+const localResult = select("#local");
+
+function syncView(url) {
+  const view = url.searchParams.get("view") === "table" ? "table" : "graph";
+  for (const button of document.querySelectorAll("[data-view]"))
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  for (const link of document.querySelectorAll(".range a")) {
+    const target = new URL(link.href);
+    for (const key of ["postcode", "view"]) {
+      const value = url.searchParams.get(key);
+      if (value) target.searchParams.set(key, value);
+      else target.searchParams.delete(key);
+    }
+    link.href = target.href;
+  }
+}
+
+function restoreView() {
+  pendingLookup?.abort();
+  const url = new URL(location.href);
+  if (postcode) {
+    postcode.value = url.searchParams.get("postcode") ?? "";
+    const code = district();
+    if (code) url.searchParams.set("postcode", code);
+    else url.searchParams.delete("postcode");
+    history.replaceState(null, "", url);
+    postcode.removeAttribute("aria-invalid");
+    postcode.removeAttribute("aria-describedby");
+    notice.replaceChildren();
+    localResult.replaceChildren();
+    select("#spread").hidden = false;
+    if (code) void showArea(code, false);
+  }
+  syncView(url);
+}
+window.addEventListener("popstate", restoreView);
+restoreView();
+
 function validateField(input, hint, target) {
   if (!input) return;
   input.addEventListener("invalid", (event) => {
     event.preventDefault();
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-describedby", target.id);
+    target.classList.remove("sr");
     target.textContent = hint;
     input.focus();
   });
@@ -137,36 +184,40 @@ function validateField(input, hint, target) {
     target.replaceChildren();
   });
 }
-validateField(postcode, "Enter a postcode such as SW1A or SW1A 1AA.", select("#local"));
+validateField(postcode, "Enter a postcode such as SW1A or SW1A 1AA.", notice);
 validateField(
   select("#signup input"),
   "Use a valid email address with up to 64 characters before @ and 254 in total.",
   select("#signup-status"),
 );
-lookup?.addEventListener("input", () => {
-  clearTimeout(lookupTimer);
-  pendingLookup?.abort();
-  select("#spread").hidden = false;
-  if (district()) lookupTimer = setTimeout(() => void showArea(false), 450);
+postcode?.addEventListener("invalid", () => {
+  localResult.replaceChildren();
+  select("#spread").hidden = true;
 });
+lookup?.addEventListener("input", () => pendingLookup?.abort());
 lookup?.addEventListener("submit", (event) => {
   event.preventDefault();
-  clearTimeout(lookupTimer);
-  void showArea(true);
+  const code = district();
+  if (!code) return;
+  const url = new URL(location.href);
+  url.searchParams.set("postcode", code);
+  if (url.href !== location.href) history.pushState(null, "", url);
+  syncView(url);
+  void showArea(code, true);
 });
-async function showArea(submitted) {
+async function showArea(code, submitted) {
   pendingLookup?.abort();
   pendingLookup = new AbortController();
   const { signal } = pendingLookup;
-  const out = select("#local");
-  const code = district();
-  if (!code) return;
-  if (submitted) postcode.value = code;
-  out.textContent = "Looking up " + code + "…";
+  postcode.removeAttribute("aria-invalid");
+  postcode.removeAttribute("aria-describedby");
+  notice.classList.remove("sr");
+  notice.textContent = "Looking up " + code + "…";
   try {
     const data = await request("regional?postcode=" + encodeURIComponent(code), undefined, signal);
     if (signal.aborted) return;
-    const title = document.createElement("strong");
+    const title = document.createElement("h3");
+    title.tabIndex = -1;
     title.textContent = code + " " + data.name;
     const cap = data.cap;
     const source = document.createElement("a");
@@ -190,19 +241,22 @@ async function showArea(submitted) {
     rate("Typical gas and electricity bill", "£" + cap.annualPounds.toLocaleString("en-GB"), "/yr");
     rate("Change since Oct 2026", "+£" + cap.annualDeltaPounds, "/yr");
     const operator = document.createElement("span");
-    operator.textContent =
-      data.dno.replace(/^UKPN /, "UK Power Networks ") + (cap.estimated ? " (postcode estimate)" : "");
+    operator.textContent = data.dno + (cap.estimated ? " (postcode estimate)" : "");
+    const boundary = document.createElement("p");
+    boundary.textContent = "A postcode district can cross network boundaries. Check your bill for your network.";
     const heading = document.createElement("h3");
     heading.textContent = "January to March 2027, Direct Debit";
     select("#spread").hidden = true;
     const guide = document.createElement("a");
     guide.href = cap.path;
     guide.textContent = "See the " + data.name + " price cap";
-    out.replaceChildren(title, operator, heading, source, rates, guide);
+    localResult.replaceChildren(title, operator, boundary, heading, source, rates, guide);
+    notice.classList.add("sr");
+    notice.textContent = data.name + ", " + cap.electricityUnitPence.toFixed(2) + " p/kWh.";
     if (!data.time || data.forecast === null) {
       const note = document.createElement("p");
-      note.textContent = "NESO forecast unavailable. A postcode can cross network boundaries.";
-      out.append(note);
+      note.textContent = "NESO forecast unavailable for this region.";
+      localResult.append(note);
     } else {
       const forecast = document.createElement("h3");
       forecast.append("Grid forecast ", measurement(data.forecast, " gCO₂/kWh"));
@@ -228,24 +282,30 @@ async function showArea(submitted) {
         item.append(part.fuel, measurement(part.percent, "%"));
         fuels.append(item);
       }
-      out.append(forecast, provider, fuels);
+      localResult.append(forecast, provider, fuels);
     }
-    for (const text of cap.locationAttributions) {
-      const credit = document.createElement("span");
-      credit.className = "credit";
-      credit.textContent = text;
-      out.append(credit);
+    if (submitted && matchMedia("(pointer: coarse)").matches) {
+      title.focus({ preventScroll: true });
+      title.scrollIntoView({ block: "nearest" });
     }
   } catch (err) {
     if (signal.aborted) return;
-    out.textContent = message(err);
-  }
-  if (submitted) {
-    if (matchMedia("(pointer: coarse)").matches) postcode.blur();
-    out.scrollIntoView({
-      block: "nearest",
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-    });
+    localResult.replaceChildren();
+    notice.classList.remove("sr");
+    notice.textContent = message(err);
+    const invalid = err.cause?.status === 400 || err.cause?.status === 404;
+    select("#spread").hidden = invalid;
+    if (invalid) {
+      postcode.setAttribute("aria-invalid", "true");
+      postcode.setAttribute("aria-describedby", notice.id);
+      if (submitted) postcode.focus();
+    }
+    if (err.cause?.regulatorUrl) {
+      const link = document.createElement("a");
+      link.href = err.cause.regulatorUrl;
+      link.textContent = "Utility Regulator for Northern Ireland";
+      localResult.append(link);
+    }
   }
 }
 select("#signup")?.addEventListener("submit", async (event) => {

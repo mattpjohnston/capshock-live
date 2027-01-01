@@ -1,4 +1,5 @@
 import { time } from "./chart.ts";
+import { rankWindFarms } from "./curtailment.ts";
 import type { Snapshot } from "./data.ts";
 
 const whole = (n: number) => n.toLocaleString("en-GB", { maximumFractionDigits: 0 });
@@ -71,67 +72,50 @@ export function WindReading({ s }: { s: Snapshot }) {
   );
 }
 
-// Strip Elexon unit labels, preserving distinct sites such as Moray East and Moray West.
-function farmName(name: string) {
-  return name
-    .trim()
-    .replace(/^HORNSEA_(?:WF_)?(\d+)[A-C]$/, "Hornsea $1")
-    .replace(/^RACE_BANK_Z\d+$/, "Race Bank")
-    .replace(/^WALNEY_\d+$/, "Walney")
-    .replace(/^(Hagshaw Repower|Gunfleet Sands) \d+$/i, "$1")
-    .replace(/,?\s+(?:unit|generator unit|module|OSP(?:[EW]| east| west)?|limited)\s*\d+$/i, "")
-    .replace(/\s+(?:offshore )?(?:wind farm|wind|WF|offshore)(?: offshore)?(?:[ -]?(?:\d+|one|two))?$/i, "")
-    .replace(/^Seagreen1$/i, "Seagreen");
-}
-
 export function WindFarms({ s }: { s: Snapshot }) {
   const v = s.turnDown;
   if (!v) return null;
-  const farms = new Map<string, { name: string; mw: number }>();
-  for (const unit of v.units) {
-    if (unit.fuel !== "WIND" || !unit.name) continue;
-    if (unit.name.startsWith(unit.unit + "-") || unit.name.replace(/^[TE][_-]/, "") === unit.unit.replace(/^[TE]_/, ""))
-      continue;
-    const name = farmName(unit.name);
-    const key = name.toLowerCase();
-    const farm = farms.get(key);
-    if (farm) farm.mw += unit.averageMw;
-    else farms.set(key, { name, mw: unit.averageMw });
-  }
-  if (!farms.size) return null;
-  const largest = [...farms.values()].toSorted((a, b) => b.mw - a.mw).slice(0, 5);
+  const { largest, unassigned } = rankWindFarms(v.units);
+  if (!largest.length && !unassigned) return null;
   return (
-    <table class="reductions">
-      <caption>
-        <div>
-          Largest wind farm reductions
-          <span class="source">
-            Elexon,{" "}
-            <time datetime={v.from}>
-              {time(v.from)}–{time(v.to)} UTC
-            </time>
-          </span>
-        </div>
-      </caption>
-      <thead>
-        <tr>
-          <th scope="col">Named wind farm</th>
-          <th scope="col">Average reduction</th>
-        </tr>
-      </thead>
-      <tbody>
-        {largest.map(({ name, mw }) => (
-          <tr>
-            <th scope="row">{name}</th>
-            <td>
-              <data>
-                {mw < 1 ? "<1" : whole(mw)}
-                <small> MW</small>
-              </data>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      {largest.length > 0 && (
+        <table class="reductions">
+          <caption>
+            <div>
+              Largest wind farm reductions
+              <span class="source">
+                Elexon,{" "}
+                <time datetime={v.from}>
+                  {time(v.from)}–{time(v.to)} UTC
+                </time>
+              </span>
+            </div>
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Named wind farm</th>
+              <th scope="col">Average reduction</th>
+            </tr>
+          </thead>
+          <tbody>
+            {largest.map(({ name, mw }) => (
+              <tr>
+                <th scope="row">{name}</th>
+                <td>
+                  <data>
+                    {mw < 1 ? "<1" : whole(mw)}
+                    <small> MW</small>
+                  </data>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {unassigned > 0 && (
+        <p class="source">{unassigned < 1 ? "<1" : whole(unassigned)} MW of wind could not be assigned to a farm.</p>
+      )}
+    </>
   );
 }

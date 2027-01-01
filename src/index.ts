@@ -63,9 +63,24 @@ export default {
     if (path === "/api/regional") {
       const code = postcodePattern.exec(url.searchParams.get("postcode")?.trim() ?? "")?.[1]?.toUpperCase();
       if (!code) return error("Enter a postcode such as SW1A or SW1A 1AA.", 400);
-      if (code.startsWith("BT")) return error("NESO covers Great Britain. Northern Ireland uses a separate grid.", 404);
+      const excluded: Record<string, string> = {
+        BT: "in Northern Ireland",
+        IM: "on the Isle of Man",
+        JE: "in Jersey",
+        GY: "in Guernsey",
+      };
+      const place = excluded[code.slice(0, 2)];
+      if (place)
+        return Response.json(
+          {
+            error: `The Ofgem price cap does not apply ${place}. It covers England, Scotland and Wales only.`,
+            ...(code.startsWith("BT") && { regulatorUrl: "https://www.uregni.gov.uk/" }),
+          },
+          { status: 404, headers: { "Cache-Control": "no-store" } },
+        );
       const area = await regional(code);
-      return area ? Response.json(area) : error("No regional data available. Check the postcode or try later.", 503);
+      if (area === "unrecognised") return error("Postcode not recognised. Check the postcode and try again.", 404);
+      return area ? Response.json(area) : error("Regional data is unavailable. Try again later.", 503);
     }
     if (path === "/og.png") {
       const png = ogPng();
@@ -89,16 +104,19 @@ export default {
         return error("Sitemap temporarily unavailable.", 503);
       }
     }
-    const regionPath = /^\/region(?:\/|$)/i.test(path);
-    const route = guides.get(regionPath ? path.toLowerCase().replace(/\/$/, "") : path);
-    if (route && route.path !== path) {
-      url.pathname = route.path;
+    const api = path === "/api" || path.startsWith("/api/");
+    const canonical = path.toLowerCase().replace(/\/$/, "");
+    const route = guides.get(canonical);
+    if ((route || canonical === "/embed") && canonical !== path) {
+      url.pathname = canonical;
       return Response.redirect(url.href, 301);
     }
     if (route) return html(guide(route, await snapshot(url.origin, ctx, env.ALERTS)));
-    if (regionPath) return html(notFound(), false, 404);
-    const range = url.searchParams.get("range") ?? "24h";
-    if (range !== "24h" && range !== "7d" && range !== "30d") return error("Choose 24h, 7d or 30d.", 400);
+    const dashboard = path === "/" || path === "/embed";
+    if (!dashboard && !api) return html(notFound(/^\/region(?:\/|$)/i.test(path)), false, 404);
+    const requested = url.searchParams.get("range") ?? "24h";
+    const range = requested === "7d" || requested === "30d" ? requested : "24h";
+    if (api && requested !== range) return error("Choose 24h, 7d or 30d.", 400);
     if (path === "/api/history") {
       try {
         return Response.json(await history(env.ALERTS, range, Date.now()));
@@ -108,7 +126,6 @@ export default {
     }
     if (!["/", "/embed", "/api/snapshot", "/api/export.json", "/api/export.csv", "/api/card.svg"].includes(path))
       return error("Not found.", 404);
-    const dashboard = path === "/" || path === "/embed";
     const [s, archive, active] = await Promise.all([
       snapshot(url.origin, ctx, env.ALERTS),
       dashboard && env.ALERTS ? history(env.ALERTS, range, Date.now()).catch(() => null) : null,

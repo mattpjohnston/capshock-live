@@ -10,11 +10,12 @@ const sourceUrl =
   "https://www.ofgem.gov.uk/sites/default/files/2026-11/energy-price-cap-levels-1-January-to-31-March-2027.pdf";
 const previousSourceUrl = "https://www.ofgem.gov.uk/sites/default/files/2026-08/17a-PDF-Cap-Tables.pdf";
 
-const locationAttributions = [
+export const networkCredit = "Supported by National Energy SO Open Data";
+export const locationAttributions = [
   "Contains Ordnance Survey data © Crown copyright and database right 2026.",
   "Contains Royal Mail data © Royal Mail copyright and database right 2026.",
   "Contains National Statistics data © Crown copyright and database right 2026.",
-  "Supported by National Energy SO Open Data",
+  networkCredit,
 ];
 
 // Ofgem periods 17b and 17a. Values are pre-VAT annual benchmarks in integer
@@ -87,19 +88,23 @@ function isDnoId(id: number): id is DnoId {
 }
 const dnoIds = new Map<number, DnoId>();
 const outward = new Map<string, DnoId>();
-const areas = new Map<string, DnoId>();
+const areas = new Set<string>();
 for (const key of Object.keys(regions)) {
   const id = Number(key);
   if (!isDnoId(id)) continue;
   dnoIds.set(regions[id][0], id);
   const codes = districts[id];
-  for (const postcode of codes.districts.split(" ")) outward.set(postcode, id);
-  for (const area of codes.areas.split(" ")) areas.set(area, id);
+  for (const postcode of codes.districts.split(" ")) {
+    outward.set(postcode, id);
+    // SW1 and other subdivided districts share the network of their lettered districts.
+    if (/\d[A-Z]$/.test(postcode)) outward.set(postcode.slice(0, -1), id);
+  }
+  for (const area of codes.areas.split(" ")) areas.add(area);
 }
 
 const penny = (rate: number) => Math.round(rate * 100) / 100;
 const annual = (electricity: number, gas: number) => Math.round((100 * electricity + 105 * gas) / 10_000);
-function capRates(id: DnoId, estimated: boolean) {
+function capRates(id: DnoId) {
   const [, name, , electricityNil, electricity, gasNil, gas, previousElectricityNil, previousElectricity, previousGas] =
     regions[id];
   const annualPounds = annual(electricity, gas);
@@ -107,7 +112,6 @@ function capRates(id: DnoId, estimated: boolean) {
   return {
     dnoId: id,
     path: "/region/" + name.toLowerCase().replaceAll(" ", "-"),
-    estimated,
     electricityUnitPence: penny((electricity - electricityNil) / 2500),
     previousElectricityUnitPence: penny((previousElectricity - previousElectricityNil) / 2500),
     electricityStandingPence: penny(electricityNil / 365),
@@ -122,13 +126,12 @@ function capRates(id: DnoId, estimated: boolean) {
     source,
     sourceUrl,
     previousSourceUrl,
-    locationAttributions: estimated ? locationAttributions : [],
   };
 }
 
 export const regionalCaps = Array.from(dnoIds.values(), (id) => {
   const [nesoId, name, operator] = regions[id];
-  return { ...capRates(id, false), nesoId, name, operator };
+  return { ...capRates(id), nesoId, name, operator };
 });
 export type RegionalCap = (typeof regionalCaps)[number];
 function spread(key: "electricityUnitPence" | "electricityStandingPence") {
@@ -143,11 +146,21 @@ export const january = {
 };
 
 export async function regional(code: string) {
+  if (!areas.has(code.match(/^[A-Z]+/)?.[0] ?? "")) return "unrecognised";
+  const district = outward.get(code);
   const live = await lookup(code);
-  const liveId = live?.regionid == null ? undefined : dnoIds.get(live.regionid);
-  if (live && liveId !== undefined) return { ...live, cap: capRates(liveId, false) };
-  const id = outward.get(code) ?? areas.get(code.match(/^[A-Z]+/)?.[0] ?? "");
-  if (id === undefined) return null;
-  const [, name, dno] = regions[id];
-  return { name, dno, forecast: null, mix: [], time: null, cap: capRates(id, true) };
+  const id = district ?? (live?.regionid ? dnoIds.get(live.regionid) : undefined);
+  if (id === undefined) return live?.regionid === null ? "unrecognised" : null;
+  const [regionid, name, dno] = regions[id];
+  // A district can straddle networks. Never attach a neighbouring region's forecast to its rates.
+  const reading = live?.regionid === regionid ? live : null;
+  return {
+    name,
+    dno,
+    regionid,
+    forecast: reading?.forecast ?? null,
+    mix: reading?.mix ?? [],
+    time: reading?.time ?? null,
+    cap: { ...capRates(id), estimated: !reading, locationAttributions: district ? locationAttributions : [] },
+  };
 }

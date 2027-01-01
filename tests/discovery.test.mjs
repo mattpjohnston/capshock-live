@@ -194,7 +194,7 @@ await test("failed feeds leave prices and wind unavailable and keep regional rat
 });
 
 await test("rollover hides only the publishing slot for the first minute, never a previous gap", async (t) => {
-  setup(t);
+  setup(t, { MID: [] });
   const db = database(t);
   const start = Date.parse("2026-12-28T18:00:00Z");
   for (let i = 1; i < 48; i++) {

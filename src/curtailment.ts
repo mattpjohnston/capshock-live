@@ -1,17 +1,18 @@
 import { minute } from "./archive.ts";
+import { unitId, windUnit } from "./wind-farms.ts";
 
 type Segment = { unit: string; from: number; to: number; a: number; b: number };
 type Instruction = Segment & { at: number; number: number; flagged: boolean };
 type UnitInfo = { name: string | null; fuel: string | null };
 
 function profile(row: Record<string, unknown>): Segment | null {
-  const unit = row["bmUnit"],
+  const unit = unitId(row),
     timeFrom = row["timeFrom"],
     timeTo = row["timeTo"],
     a = row["levelFrom"],
     b = row["levelTo"];
   if (
-    typeof unit !== "string" ||
+    !unit ||
     typeof timeFrom !== "string" ||
     typeof timeTo !== "string" ||
     typeof a !== "number" ||
@@ -97,6 +98,8 @@ export function heldEnergy(
   for (const [unit, segments] of byUnit) {
     if (!segments.some((segment) => segment.flagged)) continue;
     const info = units.get(unit);
+    const mapped = windUnit(unit);
+    const fuel = info?.fuel ?? mapped?.elexonFuelType ?? null;
     const plans = plansByUnit.get(unit) ?? [];
     const boundaries = new Set([from, to]);
     for (const segment of [...segments, ...plans]) {
@@ -117,10 +120,10 @@ export function heldEnergy(
       const plan = baseline[0];
       if (!plan || baseline.length !== 1) {
         missing = true;
-        if (!info?.fuel || info.fuel === "WIND") windMissing = true;
+        if (!fuel || fuel === "WIND") windMissing = true;
         continue;
       }
-      if (!info?.fuel) windMissing = true;
+      if (!fuel) windMissing = true;
       const a = levelAt(plan, start) - levelAt(instruction, start);
       const b = levelAt(plan, end) - levelAt(instruction, end);
       const energy = heldMwh(a, b, (end - start) / (60 * minute));
@@ -131,11 +134,12 @@ export function heldEnergy(
     }
     if (mwh > 0) {
       total += mwh;
-      if (info?.fuel === "WIND") wind += mwh;
+      if (fuel === "WIND") wind += mwh;
       rows.push({
         unit,
-        name: info?.name ?? null,
-        fuel: info?.fuel ?? null,
+        name: mapped?.name ?? info?.name ?? null,
+        ...(mapped && { group: mapped.group, kind: mapped.kind }),
+        fuel,
         averageMw: (mwh * 60 * minute) / (to - from),
         mwh,
       });
@@ -150,4 +154,32 @@ export function heldEnergy(
     units: rows.toSorted((a, b) => b.mwh - a.mwh || a.unit.localeCompare(b.unit)),
     sampleAt,
   };
+}
+
+// A new unit can have a useful name in the live register before it enters the map.
+function registerName(unit: string, name: string | null) {
+  if (!name || name.startsWith(unit + "-")) return null;
+  const label = name
+    .trim()
+    .replace(/,?\s+(?:unit|generator unit|module|OSP(?:[EW]| east| west)?|limited)\s*\d+$/i, "")
+    .replace(/\s+(?:offshore )?(?:wind farm|wind|WF|offshore)(?: offshore)?(?:[ -]?(?:\d+|one|two))?$/i, "");
+  return label && !/^[A-Z0-9_-]+$/.test(label) ? label : null;
+}
+
+export function rankWindFarms(units: ReturnType<typeof heldEnergy>["units"]) {
+  const farms = new Map<string, { name: string; mw: number }>();
+  let unassigned = 0;
+  for (const unit of units) {
+    if (unit.fuel !== "WIND") continue;
+    const name = unit.group ?? registerName(unit.unit, unit.name);
+    if (!name || unit.kind === "supplier") {
+      unassigned += unit.averageMw;
+      continue;
+    }
+    const key = name.toLowerCase();
+    const farm = farms.get(key);
+    if (farm) farm.mw += unit.averageMw;
+    else farms.set(key, { name, mw: unit.averageMw });
+  }
+  return { largest: [...farms.values()].toSorted((a, b) => b.mw - a.mw).slice(0, 5), unassigned };
 }
