@@ -7,7 +7,7 @@ export const market = {
   path: "/uk-wholesale-electricity-price-today",
   name: "UK wholesale electricity price today",
 } as const;
-const wind = { path: "/gb-wind-curtailment-live", name: "GB wind curtailment live" } as const;
+export const wind = { path: "/gb-wind-curtailment-live", name: "GB wind curtailment live" } as const;
 export const hubs = [retail, market, wind];
 const guidesList = [...hubs, ...regionalCaps];
 const pages = [home, ...guidesList];

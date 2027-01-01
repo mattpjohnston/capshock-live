@@ -167,7 +167,6 @@ svg {
   margin: auto;
   padding: 0 var(--edge);
 }
-h1,
 nav,
 button,
 .button,
@@ -196,8 +195,10 @@ header {
   padding-block: var(--space-05);
   border-bottom: var(--rule);
 }
-header p {
-  font-size: var(--caption);
+header h1 {
+  max-width: 64ch;
+  font: var(--regular) var(--body)/1.5 var(--sans);
+  color: var(--sub);
 }
 nav button:not(.primary) {
   color: var(--sub);
@@ -217,8 +218,9 @@ section {
   min-width: 0;
   padding-block: var(--space-06);
 }
-.region + .mix,
-.pulse,
+.generation section + section,
+.generation .mix,
+#farms:not(:empty),
 footer {
   border-top: var(--rule);
 }
@@ -317,9 +319,12 @@ small {
   flex: 1 1 25ch;
   max-width: 44ch;
 }
+header strong,
 .quote strong {
   color: var(--amber);
-  display: block;
+}
+header strong.below {
+  color: var(--primary);
 }
 .cap small,
 li data small {
@@ -470,7 +475,7 @@ li data small {
   display: none;
 }
 .carbon {
-  margin-top: var(--space-06);
+  margin-top: var(--space-05);
   flex-wrap: wrap;
 }
 .carbon h3 {
@@ -489,14 +494,14 @@ ul {
   list-style: none;
 }
 .mix ul {
-  margin-top: var(--space-06);
+  margin-top: var(--space-05);
   display: grid;
-  gap: var(--space-05);
+  gap: var(--space-04);
 }
 .mix li {
   display: grid;
-  align-items: baseline;
-  grid-template-columns: 1fr 9ch 7ch;
+  align-items: center;
+  grid-template-columns: 8ch 1fr 8ch 7ch;
   gap: var(--space-03);
 }
 .mix data,
@@ -511,7 +516,7 @@ td {
 }
 .track {
   height: var(--space-02);
-  grid-column: 1/-1;
+  grid-area: 1 / 2;
   background: var(--line);
 }
 .track div {
@@ -539,6 +544,37 @@ td {
 }
 .wind-lead small {
   font-size: var(--control);
+}
+#farms:not(:empty) {
+  padding-block: var(--space-06);
+}
+@media (width > 56rem) {
+  .dashboard .market:has(#farms:empty) {
+    --graph: 26rem;
+  }
+  /* Align the lower readings until a postcode result needs its own space. */
+  .dashboard main:has(#local:empty):has(#farms:not(:empty)) > div {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+  }
+}
+.reductions caption {
+  font: var(--medium) var(--title)/1.25 var(--sans);
+  color: var(--ink);
+  padding-bottom: var(--space-03);
+}
+.reductions caption > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: var(--space-05);
+  min-height: var(--space-07);
+}
+.reductions .source {
+  font: var(--regular) var(--caption)/1.5 var(--sans);
+  margin-top: 0;
 }
 .reductions th:first-child {
   padding-right: var(--space-04);
@@ -783,30 +819,27 @@ dialog form {
   main {
     grid-template-columns: 100%;
   }
-  .market,
-  .generation {
-    display: contents;
-  }
-  .pulse {
-    order: 1;
-  }
-  .mix {
-    border-top: var(--rule);
-  }
   header {
     grid-template-columns: 1fr auto;
     gap: var(--space-03);
   }
-  header p {
+  header h1 {
     grid-row: 2;
     grid-column: 1/-1;
     max-width: none;
   }
-  .mix ul {
-    gap: var(--space-04);
+  .market,
+  .generation {
+    display: contents;
   }
-  .region {
+  .generation section:first-child {
     border-top: var(--rule);
+  }
+  #farms {
+    order: 1;
+  }
+  .generation .mix {
+    order: 2;
   }
 }
 @media (max-width: 40rem) {
@@ -823,15 +856,16 @@ dialog form {
   header nav button:not(.primary) {
     display: none;
   }
-  h1 {
-    gap: var(--space-02);
+  header h1 {
+    font-size: var(--caption);
   }
   nav .primary {
     margin: 0;
     padding-inline: var(--space-04);
     font-size: var(--caption);
   }
-  section {
+  section,
+  #farms:not(:empty) {
     padding-block: var(--space-05);
   }
 
@@ -862,9 +896,6 @@ dialog form {
   }
   .pulse .heading {
     flex-wrap: wrap;
-  }
-  #bottlenecks th + th {
-    padding-left: var(--space-03);
   }
   .xtick.minor {
     display: none;
@@ -898,7 +929,7 @@ dialog form {
   .cap,
   .link,
   .scroll table,
-  .pulse table,
+  .reductions,
   .pulse small {
     font-size: var(--micro);
   }
@@ -981,6 +1012,16 @@ dialog form {
 }
 #local a {
   text-decoration: underline;
+  text-underline-offset: var(--space-02);
+}
+#local a[href^="/region/"] {
+  font-size: var(--body);
+  color: var(--ink);
+  padding-block: var(--space-03);
+  width: fit-content;
+}
+#postcode {
+  scroll-margin-block-start: var(--space-10);
 }
 #local strong {
   overflow-wrap: anywhere;
@@ -1019,6 +1060,7 @@ footer [aria-current] {
   display: flex;
   justify-content: space-between;
 }
+.brand,
 .mast a:first-child {
   display: flex;
   align-items: center;
@@ -1163,9 +1205,6 @@ footer [aria-current] {
   .guide main > div + div {
     border-top: var(--rule);
   }
-  .guide .mix {
-    border: none;
-  }
   .matrix th:first-child {
     min-width: 13ch;
     max-width: 17ch;
@@ -1202,6 +1241,7 @@ footer [aria-current] {
   }
 }
 @media (scripting: none) {
+  .guide span:has(> a[href="/#postcode"]),
   .dashboard header nav,
   .switch,
   .secondary,

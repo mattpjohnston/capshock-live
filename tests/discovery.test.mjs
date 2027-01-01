@@ -54,6 +54,20 @@ await test("each public page has a unique canonical, social cards, connected str
     for (const type of ["Organization", "WebSite", "WebPage", "Dataset"]) assert.ok(nodes[type], type);
     assert.equal(nodes.WebPage.url, url);
     assert.equal(nodes.WebPage.mainEntity["@id"], nodes.Dataset["@id"]);
+    assert.equal(nodes.Dataset.dateModified, "2026-12-28T17:45:00Z");
+    if (path === "/" || regions.includes(path)) {
+      assert.equal(nodes.Dataset.temporalCoverage, "2026-10-01/2027-03-31");
+      for (const [source, terms] of [
+        ["Ofgem", "open-government-licence"],
+        ["Elexon", "licence-bmrs-data"],
+        ["NESO", "creativecommons.org/licenses/by/4.0"],
+      ]) {
+        const dataset = nodes.Dataset.isBasedOn.find((entry) => entry.name.startsWith(source));
+        assert.ok(dataset.url.startsWith("https://"));
+        assert.ok(dataset.license.includes(terms));
+        assert.ok(nodes.Dataset.license.includes(dataset.license));
+      }
+    }
     const body = html.split("</head>")[1];
     for (const other of paths)
       if (other !== path) assert.ok(body.includes('href="' + other + '"'), path + " missing " + other);
@@ -66,6 +80,8 @@ await test("each public page has a unique canonical, social cards, connected str
       );
     }
     if (regions.includes(path)) {
+      assert.match(body, /<h1>[^<]+January 2027<\/h1>/);
+      assert.match(body, /(?:highest|lowest|smallest|largest)[^<]*among the 14 GB regions/);
       assert.match(body, /17:00–17:30 UTC/);
       assert.match(body, /7\.23/);
       for (const text of [
@@ -89,6 +105,23 @@ await test("each public page has a unique canonical, social cards, connected str
   assert.equal(invalid.status, 404);
   assert.match(invalid.headers.get("content-type"), /^text\/html/);
   assert.match(await invalid.text(), /href="\/"/);
+});
+
+await test("a zero Scottish forecast explains the reported sources even when wind supplies only part of the mix", async (t) => {
+  const area = {
+    regionid: 1,
+    shortname: "North Scotland",
+    dnoregion: "Scottish Hydro Electric Power Distribution",
+    intensity: { forecast: 0 },
+    generationmix: [
+      { fuel: "wind", perc: 88 },
+      { fuel: "nuclear", perc: 12 },
+    ],
+  };
+  setup(t, { regional: { data: [{ from: mid.startTime, regions: [area] }] } });
+  const html = await (await get("/region/north-scotland")).text();
+  assert.match(html, /smallest increase among the 14 GB regions/);
+  assert.match(html, /0 gCO₂\/kWh.*88% wind and 12% nuclear.*no direct CO₂ emissions/);
 });
 
 await test("crawl files agree with the public directory and latest D1 update", async (t) => {
@@ -209,11 +242,11 @@ await test("only classified wind appears in the rankings and a 1% unknown share 
   });
   for (const path of ["/", wind]) {
     const html = await (await get(path)).text();
-    assert.match(html, /2<small> GW<\/small><\/data> of wind held back/);
+    assert.match(html, /2\.0<small> GW<\/small><\/data> of wind held back/);
     assert.match(html, /Largest wind farm reductions/);
     assert.match(html, /North &lt;Farm&gt;/);
     assert.doesNotMatch(html, /Gas station|Known wind|no recorded fuel type/);
-    assert.match(html, /About <data>£72,000<\/data> at wholesale price/);
+    assert.match(html, /About <data>£145,000\/hr<\/data> at the wholesale price/);
   }
   plans[1].levelFrom = plans[1].levelTo = 7900;
   plans[2].levelFrom = plans[2].levelTo = 100;

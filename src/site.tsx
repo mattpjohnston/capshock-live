@@ -2,8 +2,8 @@ import { ogAlt } from "./og.ts";
 import type { Child } from "hono/jsx";
 import { renderToString } from "hono/jsx/dom/server";
 import { raw } from "hono/html";
-import { home, hubs, origin } from "./discovery.ts";
-import { regionalCaps } from "./rates.ts";
+import { bmrs, home, hubs, neso, origin, retail, wind } from "./discovery.ts";
+import { january, regionalCaps } from "./rates.ts";
 
 export const credits = [
   "Contains BMRS data © Elexon Limited copyright and database right 2026.",
@@ -18,6 +18,8 @@ type Page = {
   title: string;
   description: string;
   trail: Link[];
+  modified?: string;
+  coverage?: string;
   readings: { name: string; value: number; unitText: string }[];
 };
 function structured(page: Page, url: string) {
@@ -26,6 +28,30 @@ function structured(page: Page, url: string) {
   const data = { "@id": url + "#data" };
   const crumbs = { "@id": url + "#breadcrumbs" };
   const hasTrail = page.trail.length > 1;
+  const ofgem = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/";
+  const pagePath = page.trail.at(-1)?.path;
+  const sources = [
+    {
+      name: "Elexon BMRS",
+      url: bmrs,
+      license: "https://www.elexon.co.uk/bsc/data/balancing-mechanism-reporting-agent/copyright-licence-bmrs-data/",
+    },
+  ];
+  if (pagePath !== wind.path) {
+    sources.push({ name: "Ofgem energy price cap, January to March 2027", url: january.sourceUrl, license: ofgem });
+    if (pagePath !== retail.path)
+      sources.push({
+        name: "NESO Carbon Intensity",
+        url: neso,
+        license: "https://creativecommons.org/licenses/by/4.0/",
+      });
+    if (page.trail.some((link) => link.path === retail.path) || pagePath === home.path)
+      sources.push({
+        name: "Ofgem energy price cap, October to December 2026",
+        url: january.previousSourceUrl,
+        license: ofgem,
+      });
+  }
   const graph = [
     { "@type": "Organization", ...publisher, name: brand, url: origin + "/", email: "support@capshock.live" },
     { "@type": "WebSite", ...site, name: brand, url: origin + "/", publisher },
@@ -47,6 +73,10 @@ function structured(page: Page, url: string) {
       url,
       description: page.description,
       creator: publisher,
+      isBasedOn: sources.map((source) => ({ "@type": "Dataset", ...source })),
+      license: [...new Set(sources.map((source) => source.license))],
+      temporalCoverage: page.coverage ?? "2026-10-01/2027-03-31",
+      dateModified: page.modified,
       variableMeasured: page.readings.map((r) => ({ "@type": "PropertyValue", ...r })),
     },
     ...(hasTrail
@@ -66,7 +96,8 @@ function structured(page: Page, url: string) {
   ];
   return JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replaceAll("<", "\\u003c");
 }
-function Header({ actions }: { actions: string | undefined }) {
+type Dashboard = { headline: string; actions: string };
+function Header({ dashboard }: { dashboard: Dashboard | undefined }) {
   const mark = (
     <>
       <svg width="24" height="24" viewBox="0 0 32 34" aria-hidden="true">
@@ -75,11 +106,11 @@ function Header({ actions }: { actions: string | undefined }) {
       {brand}
     </>
   );
-  return actions ? (
+  return dashboard ? (
     <header>
-      <h1 aria-label={brand}>{mark}</h1>
-      <p>Live GB wholesale electricity prices and the Ofgem household price cap.</p>
-      <nav aria-label="Dashboard actions">{raw(actions)}</nav>
+      <span class="brand">{mark}</span>
+      <h1 id="headline">{raw(dashboard.headline)}</h1>
+      <nav aria-label="Dashboard actions">{raw(dashboard.actions)}</nav>
     </header>
   ) : (
     <header class="mast">
@@ -123,9 +154,9 @@ function Footer({ path, embed }: { path: string; embed: boolean }) {
 export function documentHtml(
   page: Page,
   content: Child,
-  options: { actions?: string; embed?: boolean; missing?: boolean } = {},
+  options: { dashboard?: Dashboard; embed?: boolean; missing?: boolean } = {},
 ) {
-  const { actions, embed = false, missing = false } = options;
+  const { dashboard, embed = false, missing = false } = options;
   const path = page.trail.at(-1)?.path ?? "/";
   const url = origin + path;
   return (
@@ -170,16 +201,16 @@ export function documentHtml(
             />
           ))}
           <link rel="stylesheet" href="/style.css" />
-          {(actions || embed) && (
+          {(dashboard || embed) && (
             <>
               <script defer src="/app.js"></script>
               <script defer src="/plot.js"></script>
             </>
           )}
         </head>
-        <body class={embed ? "embed" : actions ? "dashboard" : "guide"}>
+        <body class={embed ? "embed" : dashboard ? "dashboard" : "guide"}>
           <div class="wrap">
-            {!embed && <Header actions={actions} />}
+            {!embed && <Header dashboard={dashboard} />}
             {page.trail.length > 1 && (
               <nav aria-label="Breadcrumb" class="crumbs">
                 {page.trail.map((link, i) =>
