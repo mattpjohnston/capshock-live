@@ -952,3 +952,53 @@ await test("the exported iframe fits all licence credits without scrolling on a 
       assert.ok(await credits.getByText(source).isVisible());
   }
 });
+
+await test("the footer opens both legal pages, which read cleanly and reflow at every width", async (t) => {
+  const { page, errors } = await dashboard(t);
+  await page.goto("https://capshock.live/");
+  for (const [name, path, sections, facts] of [
+    [
+      "Privacy notice",
+      "/privacy",
+      ["Who we are", "What we collect", "Our cookie", "Why we use your data", "Who processes your data"],
+      ["Stripe takes payments", "Cloudflare hosts the site", "Information Commission (ICO)"],
+    ],
+    [
+      "Terms of service",
+      "/terms",
+      ["Paid plans", "How to cancel", "Your 14-day right to cancel", "Refunds after 14 days"],
+      ["£7/month", "£19/year", "14-day cooling-off period", "not financial advice"],
+    ],
+  ]) {
+    const response = page.waitForResponse("https://capshock.live" + path);
+    await page.getByRole("contentinfo").getByRole("link", { name }).click();
+    assert.equal((await response).status(), 200);
+    assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), name);
+    assert.equal(await page.title(), name + ", CapShock Live");
+    assert.equal(await page.locator("footer [aria-current]").innerText(), name);
+    for (const section of sections)
+      assert.ok(await page.getByRole("heading", { level: 2, name: section, exact: true }).isVisible(), section);
+    const main = await page.getByRole("main").innerText();
+    for (const fact of facts) assert.ok(main.includes(fact), fact);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const size of ["", "200%"]) {
+        const fits = await page.evaluate((value) => {
+          document.documentElement.style.fontSize = value;
+          return document.documentElement.scrollWidth <= innerWidth;
+        }, size);
+        assert.ok(fits, [path, width, size].join(" "));
+      }
+      await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
+      await checkAccessibility(page);
+    }
+    const undersized = await page
+      .locator("footer a")
+      .evaluateAll((links) =>
+        links.filter((link) => link.getBoundingClientRect().height < 44).map((link) => link.textContent),
+      );
+    assert.deepEqual(undersized, []);
+  }
+  assert.deepEqual(errors, []);
+});
