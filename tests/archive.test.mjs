@@ -60,6 +60,25 @@ await test("the PN migration clears invalid ramp estimates without losing settle
   }
 });
 
+await test("the recorded-at migration backfills existing settlements from updated_at", () => {
+  const db = new DatabaseSync(":memory:");
+  const run = (filename) => db.exec(readFileSync(new URL("../migrations/" + filename, import.meta.url), "utf8"));
+  try {
+    run("0002_wave1.sql");
+    db.exec(`INSERT INTO settlement_periods(start_time, settlement_date, settlement_period,
+      price_gbp_mwh, source, updated_at)
+      VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 'Elexon BMRS', '2026-12-28T17:45:02.001Z')`);
+    run("0003_curtailment.sql");
+    run("0004_recorded_at.sql");
+    assert.equal(
+      db.prepare("SELECT first_recorded_at FROM settlement_periods").get().first_recorded_at,
+      "2026-12-28T17:45:02.001Z",
+    );
+  } finally {
+    db.close();
+  }
+});
+
 await test("scheduled snapshots preserve gaps and upsert complete settlement records", async (t) => {
   const db = database(t);
   const older = { ...mid, startTime: "2026-12-28T16:00:00Z", settlementPeriod: 33 };
@@ -159,6 +178,41 @@ await test("a snapshot queues settlement ingestion without waiting for storage",
   assert.equal(work.length, 1);
   await Promise.all(work);
   assert.equal((await (await range(db, "7d")).json()).recorded_periods, 1);
+});
+
+await test("settlement upserts keep the first recorded time across replays and revisions", async (t) => {
+  const quote = { ...mid };
+  setup(t, { MID: [quote], outturn: [] });
+  const db = database(t);
+  const env = { ALERTS: db };
+  const read = async () => (await (await range(db, "24h")).json()).points[0];
+  await worker.scheduled({ scheduledTime: now }, env);
+  assert.deepEqual(
+    {
+      first_recorded_at: db
+        .prepare("SELECT first_recorded_at FROM settlement_periods WHERE start_time = ?")
+        .bind(mid.startTime)
+        .first()?.first_recorded_at,
+      recorded_at: (await read()).recorded_at,
+      updated_at: (await read()).updated_at,
+    },
+    {
+      first_recorded_at: "2026-12-28T17:45:00.000Z",
+      recorded_at: "2026-12-28T17:45:00Z",
+      updated_at: "2026-12-28T17:45:00.000Z",
+    },
+  );
+  await worker.scheduled({ scheduledTime: now + 5 * 60_000 }, env);
+  assert.deepEqual(
+    { recorded_at: (await read()).recorded_at, updated_at: (await read()).updated_at },
+    { recorded_at: "2026-12-28T17:45:00Z", updated_at: "2026-12-28T17:45:00.000Z" },
+  );
+  quote.price = 80;
+  await worker.scheduled({ scheduledTime: now + 10 * 60_000 }, env);
+  const revised = await read();
+  assert.equal(revised.price_gbp_mwh, 80);
+  assert.equal(revised.recorded_at, "2026-12-28T17:45:00Z");
+  assert.equal(revised.updated_at, "2026-12-28T17:55:00.000Z");
 });
 
 await test("a flat accepted instruction holds 47.5 MWh of wind below plan for 30 minutes", async (t) => {

@@ -925,6 +925,68 @@ await test("the headline leads the page, controls fit a fingertip and doubled te
   }
 });
 
+await test("sitemap lastmod and JSON-LD dateModified use the recorded price time", async (t) => {
+  const db = database(t);
+  const recorded = "2026-12-28T17:45:02.001Z";
+  db.prepare(
+    `INSERT INTO settlement_periods
+      (start_time, settlement_date, settlement_period, price_gbp_mwh, source, first_recorded_at, updated_at)
+     VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 'Elexon BMRS', ?, '2026-12-28T17:50:00.000Z')`,
+  )
+    .bind(recorded)
+    .run();
+  const { page } = await dashboard(
+    t,
+    { ALERTS: db },
+    { MID: [mid], FUELINST: null, intensity: null, regional: null, BOALF: null },
+  );
+  const sitemap = await page.goto("https://capshock.live/sitemap.xml");
+  assert.equal(sitemap.status(), 200);
+  const rows = new Map(
+    [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/g)].map((row) => [
+      row[1],
+      row[2],
+    ]),
+  );
+  for (const path of ["/", "/ofgem-price-cap-q1-2027", "/uk-wholesale-electricity-price-today"])
+    assert.equal(rows.get(publicOrigin + path), recorded, path);
+  for (const path of ["/", "/ofgem-price-cap-q1-2027"]) {
+    await page.goto("https://capshock.live" + path);
+    const ld = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+    const nodes = Object.fromEntries(ld["@graph"].map((node) => [node["@type"], node]));
+    assert.equal(nodes.Dataset.dateModified, recorded, path);
+    assert.equal(nodes.WebPage.dateModified, recorded, path);
+    assert.notEqual(nodes.Dataset.dateModified, mid.startTime, path);
+  }
+});
+
+await test("pages, JSON-LD and llms.txt omit the broken support address and show Feedback", async (t) => {
+  const { page } = await dashboard(t);
+  for (const path of [
+    "/",
+    "/embed",
+    "/ofgem-price-cap-q1-2027",
+    "/uk-wholesale-electricity-price-today",
+    "/gb-wind-curtailment-live",
+    "/region/london",
+  ]) {
+    const response = await page.goto("https://capshock.live" + path);
+    assert.equal(response.status(), 200, path);
+    const html = await response.text();
+    assert.doesNotMatch(html, /support@capshock\.live|mailto:[^"'\s]*capshock\.live/i, path);
+    const ld = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+    assert.doesNotMatch(JSON.stringify(ld), /support@capshock\.live|mailto:/i, path);
+    if (path === "/") {
+      const feedback = page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true });
+      assert.ok(await feedback.isVisible());
+      assert.equal(await feedback.getAttribute("href"), "/feedback");
+    }
+  }
+  const llms = await page.goto("https://capshock.live/llms.txt");
+  assert.equal(llms.status(), 200);
+  assert.doesNotMatch(await llms.text(), /support@capshock\.live|mailto:/i);
+});
+
 await test("the exported iframe fits all licence credits without scrolling on a windy day", async (t) => {
   const { page } = await dashboard(t, {}, windyHalfHour());
   await page.goto("https://capshock.live/");
