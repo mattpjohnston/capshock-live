@@ -112,6 +112,6 @@ Use a hairline only where spacing leaves adjacent regions ambiguous. Reserve rou
 
 ## Components
 
-Use Negative price alerts as the only filled primary action on the dashboard. Keep Export and Share card quiet. Let the iframe snippet wrap in full above its preview link.
+Use Negative price alert waitlist as the only filled primary action on the dashboard. Keep Export and Share card quiet. Let the iframe snippet wrap in full above its preview link.
 
 Connect consecutive half hours with straight segments. Mark every observation with a square, including isolated observations. Leave missing periods blank. Mark a scale break on both axes when the cap sits above the plotted range.

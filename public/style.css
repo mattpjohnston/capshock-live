@@ -226,6 +226,7 @@ nav button:not(.primary):hover {
 nav .primary {
   margin-left: var(--space-03);
   padding-inline: var(--space-03);
+  max-width: 10.5rem;
 }
 main {
   display: grid;

@@ -16,13 +16,13 @@ async function checkAccessibility(page) {
     [],
   );
 }
-async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true) {
+async function dashboard(t, env = {}, feeds = {}, javaScriptEnabled = true, { hasTouch = true } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const context = await browser.newContext({
     javaScriptEnabled,
     permissions: ["clipboard-read", "clipboard-write"],
-    hasTouch: true,
+    hasTouch,
   });
   const page = await context.newPage();
   const errors = [];
@@ -368,7 +368,7 @@ await test("the first screen explains wholesale against the cap, with one retail
   const text = await page.getByRole("main").innerText();
   assert.match(text, /Wholesale only/);
   assert.equal(text.match(/32\.69\s*p\/kWh/g)?.length, 1);
-  assert.equal(await page.getByRole("button", { name: "Negative price alerts", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Negative price alert waitlist", exact: true }).count(), 1);
 });
 
 await test("wind power and wholesale value fit beside the chart and precede the fuel mix on phones", async (t) => {
@@ -424,12 +424,23 @@ await test("visitor copy fixes: farm locations and reason, mobile postcode resul
   await page.evaluate(() => document.fonts.ready);
 
   const farms = page.locator("#farms");
+  const farmText = await farms.innerText();
   assert.match(
-    await farms.innerText(),
-    /Ranked by average reduction from accepted system constraint instructions over the half hour\./,
+    farmText,
+    /Ranked by how much the grid operator asked each farm to cut output, averaged over the half hour\./,
   );
+  assert.match(farmText, /Offshore farms: sea area or nearest coast not listed\./);
   const table = farms.getByRole("table", { name: /Largest wind farm/ });
-  assert.equal(await table.getByRole("columnheader", { name: "Location", exact: true }).count(), 1);
+  const locationHeader = table.getByRole("columnheader", { name: "Location", exact: true });
+  assert.equal(await locationHeader.count(), 1);
+  assert.deepEqual(
+    await Promise.all(
+      [locationHeader, table.getByRole("cell", { name: "Offshore", exact: true }).first()].map((cell) =>
+        cell.evaluate((el) => getComputedStyle(el).textAlign),
+      ),
+    ),
+    ["left", "left"],
+  );
   assert.deepEqual(
     await table
       .locator("tbody tr")
@@ -443,7 +454,7 @@ await test("visitor copy fixes: farm locations and reason, mobile postcode resul
     ],
   );
 
-  const waitlist = page.getByRole("button", { name: "Negative price alerts", exact: true });
+  const waitlist = page.getByRole("button", { name: "Negative price alert waitlist", exact: true });
   assert.ok(await waitlist.isVisible());
   await waitlist.click();
   const dialog = page.getByRole("dialog", { name: "Join the negative price alert waitlist" });
@@ -463,6 +474,46 @@ await test("visitor copy fixes: farm locations and reason, mobile postcode resul
   assert.ok(title.y >= 0 && title.y < 844 / 2, `postcode result heading should scroll into view, y=${title.y}`);
   assert.ok(operator.y > title.y && operator.y + operator.height <= 844, "postcode result details should be on screen");
   assert.deepEqual(errors, []);
+});
+
+async function submitPostcodeWithKeyboard(t, { hasTouch, width, height }) {
+  const { page, errors } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london }, true, { hasTouch });
+  await page.setViewportSize({ width, height });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+  const postcode = page.getByLabel(/Enter your GB postcode/);
+  await postcode.scrollIntoViewIfNeeded();
+  await postcode.fill("SW1A 1AA");
+  await postcode.press("Enter");
+  const heading = page.getByRole("heading", { name: "SW1A London" });
+  await heading.waitFor();
+  const title = await heading.boundingBox();
+  assert.ok(title, `result heading missing at ${width}x${height}`);
+  assert.ok(
+    await heading.evaluate((el) => el === document.activeElement),
+    `result heading focused at ${width}x${height}`,
+  );
+  assert.ok(
+    title.y >= 0 && title.y < height / 2,
+    `result heading should scroll into view at ${width}x${height}, y=${title.y}`,
+  );
+  assert.ok(
+    await page.getByText("UK Power Networks", { exact: true }).isVisible(),
+    `result details visible at ${width}x${height}`,
+  );
+  assert.deepEqual(errors, []);
+}
+
+await test("postcode result comes into view on a narrow non-touch screen", async (t) => {
+  await submitPostcodeWithKeyboard(t, { hasTouch: false, width: 390, height: 844 });
+});
+
+await test("postcode result comes into view on wide touch screens", async (t) => {
+  await submitPostcodeWithKeyboard(t, { hasTouch: true, width: 1024, height: 768 });
+});
+
+await test("postcode result comes into view on a short wide touch screen", async (t) => {
+  await submitPostcodeWithKeyboard(t, { hasTouch: true, width: 932, height: 430 });
 });
 
 await test("postcode results link to the matching guide and back to the lookup", async (t) => {
@@ -742,7 +793,7 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     await page.keyboard.press("Escape");
   }
   await page.setViewportSize({ width: 1280, height: 720 });
-  const alerts = button("Negative price alerts");
+  const alerts = button("Negative price alert waitlist");
   await alerts.press("Enter");
   await checkAccessibility(page);
   const email = page.getByLabel("Email address");
@@ -972,7 +1023,7 @@ await test("the public guides work through ordinary links with no script bundle,
     }
   }
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Home").click();
-  await page.getByRole("button", { name: "Negative price alerts" }).waitFor();
+  await page.getByRole("button", { name: "Negative price alert waitlist" }).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -1031,7 +1082,7 @@ await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro ret
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("https://capshock.live/");
-  await page.getByRole("button", { name: "Negative price alerts", exact: true }).click();
+  await page.getByRole("button", { name: "Negative price alert waitlist", exact: true }).click();
   await page.getByLabel("Email address").fill("reader@example.org");
   await page.getByRole("button", { name: "Join negative price alert waitlist", exact: true }).click();
   await page.getByText(/on the list/i).waitFor();
@@ -1069,7 +1120,7 @@ await test("iPhone controls stay at least 16px on the dashboard and in every dia
     for (const action of [
       null,
       "Export",
-      "Negative price alerts",
+      "Negative price alert waitlist",
       "Share card",
       "About the price cap",
       "View technical log",

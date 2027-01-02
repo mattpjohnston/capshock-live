@@ -280,7 +280,7 @@ async function showArea(code, submitted) {
       }
       localResult.append(forecast, provider, fuels);
     }
-    if (submitted && matchMedia("(max-width: 56rem)").matches) {
+    if (submitted && matchMedia("(max-width: 56rem), (pointer: coarse)").matches) {
       title.focus({ preventScroll: true });
       title.scrollIntoView({ block: "start" });
     }

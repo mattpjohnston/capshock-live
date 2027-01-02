@@ -217,7 +217,7 @@ export function page(
       : {
           dashboard: {
             headline: headline(s),
-            actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Negative price alerts" : "Price alerts"}</button>`,
+            actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Negative price alert waitlist" : "Price alerts"}</button>`,
           },
         },
   );

@@ -92,13 +92,16 @@ export function WindFarms({ s }: { s: Snapshot }) {
               </span>
             </div>
             <p class="source">
-              Ranked by average reduction from accepted system constraint instructions over the half hour.
+              Ranked by how much the grid operator asked each farm to cut output, averaged over the half hour. Offshore
+              farms: sea area or nearest coast not listed.
             </p>
           </caption>
           <thead>
             <tr>
               <th scope="col">Named wind farm</th>
-              <th scope="col">Location</th>
+              <th scope="col" class="place">
+                Location
+              </th>
               <th scope="col">Average reduction</th>
             </tr>
           </thead>
@@ -106,7 +109,7 @@ export function WindFarms({ s }: { s: Snapshot }) {
             {largest.map(({ name, region, mw }) => (
               <tr>
                 <th scope="row">{name}</th>
-                <td class="place">{region ?? "—"}</td>
+                <td class="place">{region ?? "Location not listed"}</td>
                 <td>
                   <data>
                     {mw < 1 ? "<1" : whole(mw)}
