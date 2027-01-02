@@ -49,13 +49,40 @@ await test("instrument, chromeless embed and share card credit the sources", asy
         /CapShock|negative price alert|waitlist|<header|checkout/i,
       );
     if (path.endsWith("svg")) {
+      const cardText = body
+        .replaceAll(/<[^>]+>/g, " ")
+        .replaceAll(/\s+/g, " ")
+        .trim();
       assert.match(body, /width="1200" height="675"/);
       assert.match(body, /CapShock Live/);
       assert.match(body, /78% below/);
       assert.match(body, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
-      assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston/i);
+      assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i);
+      assert.doesNotMatch(cardText, /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i);
     }
   }
+  const phone = await get("/api/card.svg?layout=phone");
+  assert.equal(phone.status, 200);
+  assert.match(phone.headers.get("content-type"), /image\/svg\+xml/);
+  const phoneSvg = await phone.text();
+  const phoneText = phoneSvg
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  assert.match(phoneSvg, /width="540" height="780"/);
+  assert.ok(phoneText.includes("CapShock Live"));
+  assert.match(phoneText, /78% below/);
+  assert.match(phoneText, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
+  for (const credit of [
+    "Contains BMRS data © Elexon Limited copyright and database right 2026.",
+    "Carbon Intensity data by NESO (CC BY 4.0).",
+    "Ofgem Q1 2027 Energy Price Cap figures (UK Open Government Licence v3.0).",
+  ]) {
+    assert.ok(phoneText.includes(credit), credit);
+  }
+  assert.doesNotMatch(phoneSvg, /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i);
+  assert.doesNotMatch(phoneText, /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i);
+  assert.equal((await get("/api/card.svg?layout=poster")).status, 400);
 });
 await test("settlement prices, positive supply and distinct constraint acceptances", async (t) => {
   setup(t);

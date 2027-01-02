@@ -130,6 +130,10 @@ export default {
     }
     if (!["/", "/embed", "/api/snapshot", "/api/export.json", "/api/export.csv", "/api/card.svg"].includes(path))
       return error("Not found.", 404);
+    const cardLayout = url.searchParams.get("layout") ?? "wide";
+    if (path === "/api/card.svg" && cardLayout !== "wide" && cardLayout !== "phone") {
+      return error("Choose wide or phone.", 400);
+    }
     const [s, archive, active] = await Promise.all([
       snapshot(url.origin, ctx, env.ALERTS),
       dashboard && env.ALERTS ? history(env.ALERTS, range, Date.now()).catch(() => null) : null,
@@ -148,7 +152,7 @@ export default {
           },
         });
       case "/api/card.svg":
-        return new Response(card(s), {
+        return new Response(card(s, cardLayout === "phone" ? "phone" : "wide"), {
           headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Content-Security-Policy": "default-src 'none'" },
         });
       default: {

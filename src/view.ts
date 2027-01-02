@@ -259,28 +259,45 @@ function wrap(html: string, max: number) {
   );
 }
 
-function cardHeadline(s: Snapshot) {
+function cardHeadline(
+  s: Snapshot,
+  spec: {
+    x: number;
+    y: number;
+    max: number;
+    size: number;
+    step: number;
+    noteMax: number;
+    noteSize: number;
+    noteStep: number;
+  },
+) {
   const [lead = "", note] = headline(s).split(/<\/?small>/);
-  const lines = wrap(lead, 94);
-  const y = 94 + (lines.length - 1) * 26;
-  const spans = lines.map((line, i) => `<tspan x="70"${i ? ' dy="26"' : ""}>${line}</tspan>`);
-  if (note) spans.push(`<tspan x="70" dy="24" font-size="16" font-weight="400" fill="#b2b7ba">${note}</tspan>`);
+  const lines = wrap(lead, spec.max);
+  let bottom = spec.y + (lines.length - 1) * spec.step;
+  const spans = lines.map((line, i) => `<tspan x="${spec.x}"${i ? ` dy="${spec.step}"` : ""}>${line}</tspan>`);
+  if (note) {
+    const noteLines = wrap(note, spec.noteMax);
+    for (const [i, line] of noteLines.entries()) {
+      const dy = i ? spec.noteStep : spec.step;
+      bottom += dy;
+      spans.push(
+        `<tspan x="${spec.x}" dy="${dy}" font-size="${spec.noteSize}" font-weight="400" fill="#b2b7ba">${line}</tspan>`,
+      );
+    }
+  }
   return {
-    svg: `<text x="70" y="94" font-size="19" font-weight="500">${spans.join(" ")}</text>`,
-    bottom: y + (note ? 29 : 5),
+    svg: `<text x="${spec.x}" y="${spec.y}" font-size="${spec.size}" font-weight="500">${spans.join(" ")}</text>`,
+    bottom: bottom + Math.round((note ? spec.noteSize : spec.size) * 0.35),
   };
 }
 
-export function card(s: Snapshot) {
+export function card(s: Snapshot, layout: "wide" | "phone" = "wide") {
   const wind = windSummary(s);
   const quote = price(s.price);
   const series = priceSeries(s, "24h", null);
   const until = series.start + series.periods * halfHour;
-  const head = cardHeadline(s);
-  const ruleY = head.bottom + 14;
-  const metricsTop = ruleY + 14;
-  const chartTop = metricsTop + 116;
-  const chartHeight = 502 - chartTop;
+  const subtitle = s.price === null ? "Price unavailable" : s.price < 0 ? "Negative price" : "GB electricity";
   const facts = [
     ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", stamp(s.fuel?.time, s)],
     [
@@ -291,24 +308,80 @@ export function card(s: Snapshot) {
     ],
     ["Carbon", s.carbon ? `${s.carbon.actual} gCO₂/kWh` : "—", "NESO Carbon Intensity", stamp(s.carbon?.time, s)],
   ] as const;
+
+  if (layout === "phone") {
+    const head = cardHeadline(s, {
+      x: 24,
+      y: 78,
+      max: 45,
+      size: 22,
+      step: 27,
+      noteMax: 55,
+      noteSize: 17,
+      noteStep: 22,
+    });
+    const ruleY = head.bottom + 10;
+    const priceTop = ruleY + 12;
+    const metricsTop = priceTop + 92;
+    const chartTop = metricsTop + 172;
+    const chartBottom = 634;
+    const creditLines = wrap(credits.join(" "), 58);
+    const creditStart = 696;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="540" height="780" viewBox="0 0 540 780">
+      <rect width="540" height="780" fill="#090c11"/><g fill="#f5f6f7" font-family="Instrument Sans,Arial,sans-serif">
+      <g transform="translate(24 18) scale(0.85)">${logo}</g><text x="58" y="44" font-size="26" font-weight="bold">CapShock Live</text>
+      <text x="516" y="43" font-family="Paper Mono,monospace" font-size="17" fill="#b2b7ba" text-anchor="end">${utcDate(s.at)} ${time(s.at)} UTC</text>
+      ${head.svg}
+      <line x1="24" y1="${ruleY}" x2="516" y2="${ruleY}" stroke="#323437"/>
+      <g font-family="Paper Mono,monospace">
+      <text x="24" y="${priceTop + 44}"><tspan font-size="${Math.min(50, Math.floor(240 / quote.length))}" font-weight="500">${quote}<tspan font-size="21" font-weight="400"> p/kWh</tspan></tspan><tspan dx="14" font-size="21" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
+      <text x="24" y="${priceTop + 76}" font-family="Instrument Sans,Arial,sans-serif" font-size="17" fill="#b2b7ba">${subtitle}</text>
+      <text x="516" y="${priceTop + 76}" font-family="Instrument Sans,Arial,sans-serif" font-size="17" fill="#b2b7ba" text-anchor="end">Elexon BMRS, ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text>
+      ${facts
+        .map(([label, value, provider, at], i) => {
+          const rowY = metricsTop + i * 48;
+          return `<text x="24" y="${rowY + 18}" font-family="Instrument Sans,Arial,sans-serif" font-size="18" font-weight="500">${label}</text>
+        <text x="516" y="${rowY + 19}" font-size="23" font-weight="500" text-anchor="end">${value}</text>
+        <text x="24" y="${rowY + 42}" font-family="Instrument Sans,Arial,sans-serif" font-size="17" fill="#b2b7ba">${provider}, ${at}</text>`;
+        })
+        .join("")}
+      ${chart(s, { x: 70, y: chartTop, width: 446, height: chartBottom - chartTop, tickSize: 17, labelSize: 17 }, series)}
+      <text x="24" y="666" font-size="17">${stampDate(iso(series.start))}</text><text x="516" y="666" text-anchor="end" font-size="17">${stampDate(iso(until))}</text></g>
+      <text x="24" y="${creditStart}" font-size="17" fill="#b2b7ba">${creditLines.map((line, i) => `<tspan x="24"${i ? ' dy="21"' : ""}>${line}</tspan>`).join(" ")}</text></g></svg>`;
+  }
+
+  const head = cardHeadline(s, {
+    x: 48,
+    y: 88,
+    max: 88,
+    size: 25,
+    step: 32,
+    noteMax: 100,
+    noteSize: 20,
+    noteStep: 25,
+  });
+  const ruleY = head.bottom + 12;
+  const metricsTop = ruleY + 12;
+  const chartTop = metricsTop + 118;
+  const chartHeight = 514 - chartTop;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
     <rect width="1200" height="675" fill="#090c11"/><g fill="#f5f6f7" font-family="Instrument Sans,Arial,sans-serif">
-    <g transform="translate(67 28)">${logo}</g><text x="110" y="57" font-size="32" font-weight="bold">CapShock Live</text>
-    <text x="1125" y="56" font-family="Paper Mono,monospace" font-size="20" fill="#b2b7ba" text-anchor="end">${utcDate(s.at)}  ${time(s.at)} UTC</text>
+    <g transform="translate(48 22) scale(1.06)">${logo}</g><text x="94" y="52" font-size="36" font-weight="bold">CapShock Live</text>
+    <text x="1152" y="50" font-family="Paper Mono,monospace" font-size="22" fill="#b2b7ba" text-anchor="end">${utcDate(s.at)}  ${time(s.at)} UTC</text>
     ${head.svg}
-    <line x1="70" y1="${ruleY}" x2="1125" y2="${ruleY}" stroke="#323437"/>
+    <line x1="48" y1="${ruleY}" x2="1152" y2="${ruleY}" stroke="#323437"/>
     <g font-family="Paper Mono,monospace">
-    <text x="64" y="${metricsTop + 56}"><tspan font-size="${Math.min(60, Math.floor(300 / quote.length))}" font-weight="500">${quote}<tspan font-size="24" font-weight="400"> p/kWh</tspan></tspan><tspan dx="24" font-size="26" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
-    <text x="70" y="${metricsTop + 91}" font-size="20" fill="#b2b7ba">${s.price === null ? "Price unavailable" : s.price < 0 ? "Negative price" : "GB electricity"}</text>
+    <text x="48" y="${metricsTop + 52}"><tspan font-size="${Math.min(64, Math.floor(300 / quote.length))}" font-weight="500">${quote}<tspan font-size="25" font-weight="400"> p/kWh</tspan></tspan><tspan dx="20" font-size="26" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
+    <text x="48" y="${metricsTop + 94}" font-size="20" fill="#b2b7ba">${subtitle}</text>
     ${facts
       .map(
-        ([label, value, provider, at], i) => `<g transform="translate(${672 + i * 224} 0)" text-anchor="end">
-      <text y="${metricsTop + 14}" font-size="17" font-family="Instrument Sans,Arial,sans-serif">${label}</text>
-      <text y="${metricsTop + 44}" font-size="24" font-weight="500">${value}</text><g font-size="15" fill="#b2b7ba">
-      <text y="${metricsTop + 69}">${provider}</text><text y="${metricsTop + 91}">${at}</text></g></g>`,
+        ([label, value, provider, at], i) => `<g transform="translate(${712 + i * 220} 0)" text-anchor="end">
+      <text y="${metricsTop + 16}" font-size="19" font-family="Instrument Sans,Arial,sans-serif">${label}</text>
+      <text y="${metricsTop + 48}" font-size="27" font-weight="500">${value}</text><g font-family="Instrument Sans,Arial,sans-serif" font-size="16" fill="#b2b7ba">
+      <text y="${metricsTop + 72}">${provider}</text><text y="${metricsTop + 93}">${at}</text></g></g>`,
       )
       .join("")}
-    ${chart(s, { y: chartTop, height: chartHeight }, series)}
-    <text x="600" y="532" font-size="18" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="70" y="532" font-size="18">${stampDate(iso(series.start))}</text><text x="1125" y="532" text-anchor="end" font-size="18">${stampDate(iso(until))}</text></g>
-    ${credits.map((c, i) => `<text x="70" y="${576 + i * 28}" font-size="17" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
+    ${chart(s, { x: 88, y: chartTop, width: 1064, height: chartHeight, tickSize: 18, labelSize: 20 }, series)}
+    <text x="600" y="550" font-size="20" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="48" y="550" font-size="20">${stampDate(iso(series.start))}</text><text x="1152" y="550" text-anchor="end" font-size="20">${stampDate(iso(until))}</text></g>
+    ${credits.map((c, i) => `<text x="48" y="${588 + i * 28}" font-size="18" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
 }

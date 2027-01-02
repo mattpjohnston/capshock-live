@@ -647,12 +647,16 @@ await test("known page URL variants redirect permanently to one canonical path",
   }
 });
 
+const bareHostOrUrl = /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i;
+const forbiddenCardText = /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i;
+const cardText = async (card) => (await card.locator("text").allTextContents()).join(" ").replace(/\s+/g, " ").trim();
+
 await test("share card labels the price directly and gives wind held back in GW", async (t) => {
   const { page } = await dashboard(t, {}, windyHalfHour());
   await page.setViewportSize({ width: 1200, height: 675 });
   await page.goto("https://capshock.live/api/card.svg");
   const card = page.locator("svg").first();
-  const text = await card.textContent();
+  const text = await cardText(card);
   assert.match(text, /CapShock Live/);
   assert.match(
     text,
@@ -661,7 +665,8 @@ await test("share card labels the price directly and gives wind held back in GW"
   assert.match(text, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
-  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);
+  assert.doesNotMatch(text, forbiddenCardText);
+  assert.doesNotMatch(text, bareHostOrUrl);
   assert.doesNotMatch(text, /Grid instructions|in 30 min/);
   const price = await page.getByText("7.23 p/kWh", { exact: true }).boundingBox();
   const qualifier = await page.getByText("Wholesale only", { exact: true }).boundingBox();
@@ -686,7 +691,8 @@ await test("share card and modal image show CapShock Live and headline without w
     .trim();
   assert.ok(modalSvgText.includes("CapShock Live"));
   assert.ok(modalSvgText.includes(dashboardHeadline), modalSvgText);
-  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i);
+  assert.doesNotMatch(svg, forbiddenCardText);
+  assert.doesNotMatch(modalSvgText, bareHostOrUrl);
 
   const img = page.locator("#share img");
   await img.waitFor();
@@ -709,10 +715,11 @@ await test("share card and modal image show CapShock Live and headline without w
   await page.setViewportSize({ width: 1200, height: 675 });
   await page.goto("https://capshock.live/api/card.svg");
   const card = page.locator("svg").first();
-  const renderedText = (await card.textContent()).replace(/\s+/g, " ").trim();
+  const renderedText = await cardText(card);
   assert.ok(renderedText.includes("CapShock Live"));
   assert.ok(renderedText.includes(dashboardHeadline), renderedText);
-  assert.doesNotMatch(renderedText, /workers\.dev|matthewjohnston89/i);
+  assert.doesNotMatch(renderedText, forbiddenCardText);
+  assert.doesNotMatch(renderedText, bareHostOrUrl);
 
   const layout = await page.evaluate(() => {
     const boxes = [...document.querySelectorAll("svg > g text")].map((el) => {
@@ -756,10 +763,11 @@ await test("share card keeps the Ofgem cap label clear of the price trace when p
   await page.setViewportSize({ width: 1200, height: 675 });
   await page.goto("https://capshock.live/api/card.svg");
 
-  const text = (await page.locator("svg").first().textContent()).replace(/\s+/g, " ").trim();
+  const text = await cardText(page.locator("svg").first());
   assert.ok(text.includes("CapShock Live"));
   assert.match(text, /38\.40 p\/kWh, 17% above/);
-  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);
+  assert.doesNotMatch(text, forbiddenCardText);
+  assert.doesNotMatch(text, bareHostOrUrl);
 
   const { texts, cap, trace, samples } = await page.evaluate(() => {
     const allTexts = [...document.querySelectorAll("svg > g text")].map((el) => ({
@@ -790,6 +798,236 @@ await test("share card keeps the Ofgem cap label clear of the price trace when p
   );
   assert.ok(cap.bottom < trace.top, `cap ${cap.bottom} >= trace ${trace.top}`);
   assert.ok(cap.bottom < minSampleTop, `cap ${cap.bottom} >= sample ${minSampleTop}`);
+  assert.deepEqual(errors, []);
+});
+
+await test("share card stays readable inside the 390px phone dialog and exports matching PNG and SVG", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+  const dashboardHeadline = (await page.getByRole("heading", { level: 1 }).innerText()).replace(/\s+/g, " ").trim();
+
+  const cardResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/card.svg");
+  await page.getByRole("button", { name: "Share card", exact: true }).click();
+  const response = await cardResponse;
+  assert.equal(response.status(), 200);
+  const svg = await response.text();
+  const svgText = svg
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  assert.ok(svgText.includes("CapShock Live"));
+  assert.ok(svgText.includes(dashboardHeadline), svgText);
+  assert.doesNotMatch(svg, forbiddenCardText);
+  assert.doesNotMatch(svgText, bareHostOrUrl);
+
+  const img = page.locator("#share img");
+  await img.waitFor();
+  const preview = await img.evaluate(async (el) => {
+    await el.decode();
+    const box = el.getBoundingClientRect();
+    return {
+      complete: el.complete,
+      naturalWidth: el.naturalWidth,
+      naturalHeight: el.naturalHeight,
+      renderedWidth: box.width,
+      renderedHeight: box.height,
+      src: el.getAttribute("src"),
+      dialogRight: el.closest("dialog").getBoundingClientRect().right,
+      noOverflow: document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+  assert.equal(preview.complete, true);
+  assert.equal(preview.noOverflow, true);
+  assert.ok(preview.dialogRight <= 390, `dialog overflowed 390px: ${preview.dialogRight}`);
+  assert.ok(preview.renderedWidth >= 320 && preview.renderedWidth <= 390);
+  await checkAccessibility(page);
+
+  // Measure actual rendered CSS font sizes and geometry at the exact 390px dialog display width.
+  const measurePage = await page.context().newPage();
+  t.after(() => measurePage.close());
+  const scale = preview.renderedWidth / preview.naturalWidth;
+  await measurePage.setViewportSize({
+    width: Math.ceil(preview.renderedWidth),
+    height: Math.ceil(preview.renderedHeight),
+  });
+  await measurePage.setContent(
+    `<!doctype html><style>body{margin:0}svg{display:block;width:${preview.renderedWidth}px;height:${preview.renderedHeight}px}</style>${svg}`,
+  );
+  const measured = await measurePage.evaluate(
+    ({ width, height, ratio }) => {
+      const texts = [...document.querySelectorAll("svg > g text")].map((el) => {
+        const rect = el.getBoundingClientRect();
+        const text = el.textContent.replace(/\s+/g, " ").trim();
+        const sizes = [
+          parseFloat(getComputedStyle(el).fontSize),
+          ...[...el.querySelectorAll("tspan")].map((span) => parseFloat(getComputedStyle(span).fontSize)),
+        ];
+        return {
+          text,
+          minRenderedPx: Math.min(...sizes) * ratio,
+          maxRenderedPx: Math.max(...sizes) * ratio,
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+        };
+      });
+      const clipped = texts.filter(
+        (b) => b.left < -0.5 || b.top < -0.5 || b.right > width + 0.5 || b.bottom > height + 0.5,
+      );
+      const overlaps = [];
+      for (let i = 0; i < texts.length; i++) {
+        for (let j = i + 1; j < texts.length; j++) {
+          const a = texts[i];
+          const b = texts[j];
+          if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+            overlaps.push([a.text.slice(0, 40), b.text.slice(0, 40)]);
+          }
+        }
+      }
+      const find = (pattern) => texts.find((item) => pattern.test(item.text));
+      const brand = find(/^CapShock Live$/);
+      return {
+        clipped,
+        overlaps,
+        minRenderedPx: Math.min(...texts.map((item) => item.minRenderedPx)),
+        brandPx: brand?.maxRenderedPx ?? 0,
+        brandBoxHeight: brand ? brand.bottom - brand.top : 0,
+        headlinePx: find(/GB wholesale electricity price/)?.maxRenderedPx ?? 0,
+        caveatPx: find(/Wholesale is not the household rate/)?.minRenderedPx ?? 0,
+        pricePx: find(/^7\.23\s*p\/kWh/)?.maxRenderedPx ?? 0,
+        windPx: find(/2\.8 GW/)?.maxRenderedPx ?? 0,
+      };
+    },
+    { width: preview.renderedWidth, height: preview.renderedHeight, ratio: scale },
+  );
+  assert.deepEqual(measured.clipped, []);
+  assert.deepEqual(measured.overlaps, []);
+  assert.ok(measured.brandPx >= 15, `brand too small on 390px phone: ${measured.brandPx.toFixed(1)}px`);
+  assert.ok(
+    measured.brandBoxHeight >= 15,
+    `brand box too small on 390px phone: ${measured.brandBoxHeight.toFixed(1)}px`,
+  );
+  assert.ok(measured.headlinePx >= 13, `headline too small on 390px phone: ${measured.headlinePx.toFixed(1)}px`);
+  assert.ok(measured.caveatPx >= 10, `caveat too small on 390px phone: ${measured.caveatPx.toFixed(1)}px`);
+  assert.ok(measured.pricePx >= 28, `price too small on 390px phone: ${measured.pricePx.toFixed(1)}px`);
+  assert.ok(measured.windPx >= 13, `metric value too small on 390px phone: ${measured.windPx.toFixed(1)}px`);
+  assert.ok(
+    measured.minRenderedPx >= 10,
+    `smallest card text too small on 390px phone: ${measured.minRenderedPx.toFixed(1)}px`,
+  );
+
+  const previewUrl = new URL(preview.src, "https://capshock.live");
+  previewUrl.searchParams.delete("at");
+  const svgHref = new URL(await page.locator("#share .svg-link a").getAttribute("href"), "https://capshock.live");
+  assert.equal(svgHref.pathname + svgHref.search, previewUrl.pathname + previewUrl.search);
+
+  await page.getByRole("button", { name: "Copy image", exact: true }).click();
+  await page.getByText(/Copied the PNG/).waitFor();
+  const copied = await page.evaluate(async () => {
+    const blob = await (await navigator.clipboard.read())[0].getType("image/png");
+    const view = new DataView(await blob.arrayBuffer());
+    return {
+      signature: [...new Uint8Array(view.buffer, 0, 8)],
+      width: view.getUint32(16),
+      height: view.getUint32(20),
+    };
+  });
+  assert.deepEqual(copied.signature, [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.ok(copied.width >= 1000, `copied PNG should stay high resolution: ${copied.width}x${copied.height}`);
+  assert.ok(
+    Math.abs(copied.width / copied.height - preview.naturalWidth / preview.naturalHeight) < 0.01,
+    `copied PNG aspect ratio ${copied.width}x${copied.height} does not match preview ${preview.naturalWidth}x${preview.naturalHeight}`,
+  );
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PNG", exact: true }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "capshock.png");
+
+  // Rotating to landscape switches to the 1200x675 widescreen card and rotating back restores the phone layout.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForFunction(() => document.querySelector("#share img").naturalWidth === 1200);
+  assert.equal(await page.locator("#share .svg-link a").getAttribute("href"), "/api/card.svg");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.querySelector("#share img").naturalWidth < 1000);
+  assert.deepEqual(errors, []);
+});
+
+await test("share dialog keeps actions visible without scrolling on short phones and mid-width viewports", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  const cases = [
+    { width: 390, height: 664, minBrandPx: 14, minHeadlinePx: 12 },
+    { width: 375, height: 667, minBrandPx: 14, minHeadlinePx: 12 },
+    { width: 375, height: 553, minBrandPx: 11, minHeadlinePx: 9.5 },
+    { width: 360, height: 640, minBrandPx: 13.5, minHeadlinePx: 11.5 },
+    { width: 540, height: 720, minBrandPx: 15, minHeadlinePx: 13 },
+    { width: 640, height: 844, minBrandPx: 15, minHeadlinePx: 13 },
+  ];
+  for (const { width, height, minBrandPx, minHeadlinePx } of cases) {
+    await page.setViewportSize({ width, height });
+    await page.goto("https://capshock.live/");
+    await page.evaluate(() => document.fonts.ready);
+    const cardResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/card.svg");
+    await page.getByRole("button", { name: "Share card", exact: true }).click();
+    const svgMarkup = await (await cardResponse).text();
+    const img = page.locator("#share img");
+    await img.waitFor();
+    const result = await img.evaluate(async (el, markup) => {
+      await el.decode();
+      const dialog = el.closest("dialog");
+      const dialogBox = dialog.getBoundingClientRect();
+      const imgBox = el.getBoundingClientRect();
+      const copy = dialog.querySelector("#copy").getBoundingClientRect();
+      const png = dialog.querySelector("#png").getBoundingClientRect();
+      const svgLink = dialog.querySelector(".svg-link a").getBoundingClientRect();
+      const scale = imgBox.width / el.naturalWidth;
+      const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+      const texts = [...doc.querySelectorAll("text")];
+      const sizeOf = (pattern) =>
+        Number(texts.find((node) => pattern.test(node.textContent ?? ""))?.getAttribute("font-size") ?? 0);
+      return {
+        scrollHeight: dialog.scrollHeight,
+        clientHeight: dialog.clientHeight,
+        dialogTop: dialogBox.top,
+        dialogBottom: dialogBox.bottom,
+        dialogRight: dialogBox.right,
+        noOverflow: document.documentElement.scrollWidth <= innerWidth,
+        imgRatioDiff: Math.abs(imgBox.width / imgBox.height - el.naturalWidth / el.naturalHeight),
+        brandPx: sizeOf(/^CapShock Live$/) * scale,
+        headlinePx: sizeOf(/GB wholesale electricity price/) * scale,
+        controls: [
+          ["Copy image", copy.top, copy.bottom],
+          ["Download PNG", png.top, png.bottom],
+          ["Download SVG", svgLink.top, svgLink.bottom],
+        ],
+      };
+    }, svgMarkup);
+    const label = `${width}x${height}`;
+    assert.equal(result.noOverflow, true, `${label}: horizontal page overflow`);
+    assert.ok(result.dialogRight <= width + 0.5, `${label}: dialog right ${result.dialogRight} > ${width}`);
+    assert.ok(
+      result.scrollHeight <= result.clientHeight + 1,
+      `${label}: dialog scrolls (${result.scrollHeight} > ${result.clientHeight})`,
+    );
+    assert.ok(result.imgRatioDiff < 0.01, `${label}: image aspect ratio distorted (${result.imgRatioDiff})`);
+    for (const [name, top, bottom] of result.controls) {
+      assert.ok(top >= result.dialogTop - 0.5, `${label}: ${name} above dialog (${top} < ${result.dialogTop})`);
+      assert.ok(
+        bottom <= result.dialogBottom + 0.5,
+        `${label}: ${name} below visible dialog (${bottom} > ${result.dialogBottom})`,
+      );
+      assert.ok(bottom <= height + 0.5, `${label}: ${name} below viewport (${bottom} > ${height})`);
+    }
+    assert.ok(result.brandPx >= minBrandPx, `${label}: brand ${result.brandPx.toFixed(1)}px < ${minBrandPx}px`);
+    assert.ok(
+      result.headlinePx >= minHeadlinePx,
+      `${label}: headline ${result.headlinePx.toFixed(1)}px < ${minHeadlinePx}px`,
+    );
+  }
   assert.deepEqual(errors, []);
 });
 

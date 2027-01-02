@@ -780,6 +780,35 @@ dialog {
 }
 dialog::backdrop {
   background: var(--backdrop);
+  overscroll-behavior: contain;
+}
+#share {
+  --dialog: 44rem;
+}
+#share[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-03);
+}
+#share .heading,
+#share img,
+#share .buttons,
+#share .svg-link a,
+#share p {
+  margin: 0;
+}
+#share p:empty {
+  display: none;
+}
+#share img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: max(12rem, calc(90dvh - 14rem));
+  align-self: center;
+}
+#share .buttons > * {
+  flex: 1 0 auto;
 }
 dialog .heading {
   margin-bottom: var(--space-05);
@@ -982,6 +1011,17 @@ dialog form {
   }
   dialog {
     padding: var(--space-05);
+  }
+  #share {
+    width: min(26rem, calc(100% - var(--space-05)));
+    max-height: calc(100dvh - var(--space-05));
+    padding: var(--space-04);
+  }
+  #share img {
+    max-height: max(12rem, calc(100dvh - 13.25rem));
+  }
+  #share .buttons > * {
+    padding-inline: var(--space-03);
   }
   footer div {
     align-items: start;
