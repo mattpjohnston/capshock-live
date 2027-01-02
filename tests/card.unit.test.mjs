@@ -107,13 +107,15 @@ await test("share card renders above-cap, close-to-cap, negative, zero, expired 
     {
       label: "negative",
       overrides: { price: -5.2, deltaPercent: ((-5.2 - 32.69) / 32.69) * 100 },
-      expectedHeadline: "The live GB wholesale electricity price is negative, at -5.20 p/kWh.",
+      expectedHeadline:
+        "The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is negative, at -5.20 p/kWh.",
       accent: null,
     },
     {
       label: "zero",
       overrides: { price: 0, deltaPercent: -100 },
-      expectedHeadline: "The live GB wholesale electricity price is 0.00 p/kWh.",
+      expectedHeadline:
+        "The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is zero, at 0.00 p/kWh.",
       accent: null,
     },
     {
@@ -143,6 +145,7 @@ await test("share card renders above-cap, close-to-cap, negative, zero, expired 
     const text = plainText(svg);
     assert.ok(text.includes("CapShock Live"), label);
     assert.ok(text.includes(expectedHeadline), `${label}: ${text}`);
+    assert.doesNotMatch(text, /101% below/i, label);
     assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i, label);
     assert.doesNotMatch(text, /workers\.dev|matthewjohnston89|https?:\/\//i, label);
     if (accent) assert.match(svg, accent, label);
