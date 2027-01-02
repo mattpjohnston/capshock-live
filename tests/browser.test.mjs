@@ -979,12 +979,21 @@ await test("pages, JSON-LD and llms.txt omit the broken support address and show
     if (path === "/") {
       const feedback = page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true });
       assert.ok(await feedback.isVisible());
-      assert.equal(await feedback.getAttribute("href"), "/feedback");
+      assert.equal(await feedback.getAttribute("href"), "/#alerts");
     }
   }
   const llms = await page.goto("https://capshock.live/llms.txt");
   assert.equal(llms.status(), 200);
   assert.doesNotMatch(await llms.text(), /support@capshock\.live|mailto:/i);
+  await page.goto("https://capshock.live/region/london");
+  const feedback = page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true });
+  const destination = page.waitForResponse((response) => new URL(response.url()).pathname === "/");
+  await feedback.click();
+  assert.equal((await destination).status(), 200);
+  await page.waitForURL("https://capshock.live/#alerts");
+  const alerts = page.locator("#alerts");
+  await alerts.waitFor({ state: "visible" });
+  assert.ok(await alerts.evaluate((dialog) => dialog.open));
 });
 
 await test("the exported iframe fits all licence credits without scrolling on a windy day", async (t) => {

@@ -217,7 +217,10 @@ await test("pages, structured data and llms.txt omit the broken support address 
     const html = await response.text();
     assert.doesNotMatch(html, /support@capshock\.live|mailto:[^"'\s]*capshock\.live/i, path);
     if (path !== "/missing-story") assert.equal(graph(html).Organization.email, undefined, path);
-    if (path === "/") assert.match(html, /<footer[\s\S]*<a href="\/feedback">Feedback<\/a>[\s\S]*<\/footer>\s*<\/div>/);
+    if (path === "/") {
+      assert.match(html, /<footer[\s\S]*<a href="\/#alerts">Feedback<\/a>[\s\S]*<\/footer>\s*<\/div>/);
+      assert.equal((await get(new URL("/#alerts", origin).pathname)).status, 200);
+    }
     if (path === "/embed") assert.doesNotMatch(html, />Feedback<\/a>/);
   }
   const llms = await (await get("/llms.txt")).text();
@@ -274,7 +277,7 @@ await test("sitemap and graph follow only the readings shown on each page", asyn
     [wind]: "17:45",
   });
   db.prepare(
-    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,'MID','2026-12-28T17:45:02.001Z')",
+    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,82,'MID','2026-12-28T17:45:02.001Z')",
   ).run();
   t.mock.timers.tick(40000);
   await check({
@@ -339,6 +342,21 @@ await test("sitemap lastmod and JSON-LD dateModified use the first recorded pric
     assert.equal(nodes.Dataset.dateModified, recorded, path);
     assert.equal(nodes.WebPage.dateModified, recorded, path);
   }
+});
+
+await test("a settlement row without a price does not supply a recorded time", async (t) => {
+  setup(t, { MID: [mid], FUELINST: null, intensity: null, regional: null, BOALF: null });
+  const db = database(t);
+  db.prepare(
+    `INSERT INTO settlement_periods
+      (start_time, settlement_date, settlement_period, price_gbp_mwh, source, updated_at)
+     VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, NULL, 'Elexon BMRS', '2026-12-28T17:12:34.567Z')`,
+  ).run();
+  const env = { ALERTS: db };
+  const dates = await sitemapDates(env);
+  const recorded = "2026-12-28T17:45:00Z";
+  for (const path of ["/", cap, market, "/region/yorkshire"]) assert.equal(dates.get(origin + path), recorded, path);
+  assert.equal(graph(await (await get(cap, env)).text()).Dataset.dateModified, recorded);
 });
 
 await test("live hubs distinguish the retail bill, previous-day negative quotes and zero wind", async (t) => {

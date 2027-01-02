@@ -38,20 +38,24 @@ export const columns = [...fields, "curtailment_gbp", "source", "updated_at"] as
 const insertedColumns = [...columns, "first_recorded_at"] as const;
 const merged = (column: ValueColumn) => `coalesce(excluded.${column}, settlement_periods.${column})`;
 const wholesaleValue = (price: string, mwh: string) => `${price} * ${mwh}`;
+const priceFirstRecorded = (price: string) => `CASE WHEN ${price} IS NOT NULL THEN ? ELSE NULL END`;
 const upsert = `
   INSERT INTO settlement_periods (${insertedColumns.join(", ")})
   SELECT ${fields.map((column) => `json_extract(value, '$.${column}')`).join(", ")},
-    ${wholesaleValue("json_extract(value, '$.price_gbp_mwh')", "json_extract(value, '$.curtailment_mwh')")}, ?, ?, ?
+    ${wholesaleValue("json_extract(value, '$.price_gbp_mwh')", "json_extract(value, '$.curtailment_mwh')")},
+    ?, ?, ${priceFirstRecorded("json_extract(value, '$.price_gbp_mwh')")}
   FROM json_each(?) WHERE 1
   ON CONFLICT(start_time) DO UPDATE SET
     ${values.map((column) => `${column} = ${merged(column)}`).join(", ")},
     curtailment_gbp = ${wholesaleValue(merged("price_gbp_mwh"), merged("curtailment_mwh"))},
     source = excluded.source,
-    first_recorded_at = coalesce(
-      settlement_periods.first_recorded_at,
-      settlement_periods.updated_at,
-      excluded.first_recorded_at
-    ),
+    first_recorded_at = CASE
+      WHEN settlement_periods.price_gbp_mwh IS NOT NULL
+        THEN coalesce(settlement_periods.first_recorded_at, settlement_periods.updated_at)
+      WHEN coalesce(excluded.price_gbp_mwh, settlement_periods.price_gbp_mwh) IS NOT NULL
+        THEN coalesce(excluded.first_recorded_at, excluded.updated_at)
+      ELSE NULL
+    END,
     updated_at = excluded.updated_at
   WHERE excluded.updated_at >= settlement_periods.updated_at
     AND (${values.map((column) => `${merged(column)} IS NOT settlement_periods.${column}`).join(" OR ")})`;
@@ -69,7 +73,8 @@ export async function recordedTimes(db: D1Database, starts: string[]) {
   if (!starts.length) return new Map<string, string>();
   const query = (time: string) =>
     `SELECT start_time, ${time} AS recorded_at
-     FROM settlement_periods WHERE start_time IN (${starts.map(() => "?").join(", ")})`;
+     FROM settlement_periods
+     WHERE price_gbp_mwh IS NOT NULL AND start_time IN (${starts.map(() => "?").join(", ")})`;
   const read = (time: string) =>
     db
       .prepare(query(time))

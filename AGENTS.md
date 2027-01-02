@@ -48,7 +48,7 @@ Build **ONLY Brief #1 (CapShock Live)** from the studio brief (ignore Briefs #2 
    - Structured JSON and CSV settlement/generation snapshots.
 5. **Day-1 Upgrade Hook (`/api/checkout` + Pro modal/drawer):**
    - Stripe Checkout (test mode) for **£7/month** or **£19/year Early Pass — CapShock Pro** (threshold/negative alerts, full CSV/JSON history export, white-label iframe embed) plus free alert signup form (`/api/alerts`).
-   - Quiet footer link: `Feedback`.
+   - Quiet footer link: `Feedback` -> `/#alerts`.
 6. **Health & E2E Tests:**
    - `/health` returns HTTP 200 JSON `{ ok: true, service: "capshock-live", ... }`.
    - `tests/e2e.test.mjs` exercises the real Worker `fetch` handler (HTML `/`, `/embed`, `/health`, `/api/card.svg`, `/api/snapshot`, `/api/export.csv`, `/api/checkout` validation, attribution presence, and no-owner-name check).

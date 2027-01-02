@@ -140,7 +140,7 @@ function Footer({ path, embed }: { path: string; embed: boolean }) {
             ))}
           </nav>
           <div>
-            <a href="/feedback">Feedback</a>
+            <a href="/#alerts">Feedback</a>
           </div>
         </>
       )}

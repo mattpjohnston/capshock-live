@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { recordedTimes } from "../src/archive.ts";
 import { heldEnergy, instructions, notifications } from "../src/curtailment.ts";
 import { database } from "./database.mjs";
 import { get, mid, setup, worker } from "./feeds.mjs";
@@ -60,19 +61,24 @@ await test("the PN migration clears invalid ramp estimates without losing settle
   }
 });
 
-await test("the recorded-at migration backfills existing settlements from updated_at", () => {
+await test("the recorded-at migration backfills priced rows only", () => {
   const db = new DatabaseSync(":memory:");
   const run = (filename) => db.exec(readFileSync(new URL("../migrations/" + filename, import.meta.url), "utf8"));
   try {
     run("0002_wave1.sql");
     db.exec(`INSERT INTO settlement_periods(start_time, settlement_date, settlement_period,
       price_gbp_mwh, source, updated_at)
-      VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 'Elexon BMRS', '2026-12-28T17:45:02.001Z')`);
+      VALUES
+        ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 'Elexon BMRS', '2026-12-28T17:45:02.001Z'),
+        ('2026-12-28T17:30:00Z', '2026-12-28', 36, NULL, 'Elexon BMRS', '2026-12-28T17:45:03.001Z')`);
     run("0003_curtailment.sql");
     run("0004_recorded_at.sql");
-    assert.equal(
-      db.prepare("SELECT first_recorded_at FROM settlement_periods").get().first_recorded_at,
-      "2026-12-28T17:45:02.001Z",
+    assert.deepEqual(
+      db
+        .prepare("SELECT first_recorded_at FROM settlement_periods ORDER BY start_time")
+        .all()
+        .map((row) => row.first_recorded_at),
+      ["2026-12-28T17:45:02.001Z", null],
     );
   } finally {
     db.close();
@@ -178,6 +184,45 @@ await test("a snapshot queues settlement ingestion without waiting for storage",
   assert.equal(work.length, 1);
   await Promise.all(work);
   assert.equal((await (await range(db, "7d")).json()).recorded_periods, 1);
+});
+
+await test("a row stored before its price does not keep a non-price recorded time", async (t) => {
+  const quote = { ...mid };
+  const prices = [];
+  setup(t, {
+    MID: prices,
+    FUELINST: null,
+    BOALF: null,
+    outturn: [{ ...quote, initialDemandOutturn: 25_052 }],
+  });
+  const db = database(t);
+  const env = { ALERTS: db };
+  const scheduled = (time) => worker.scheduled({ scheduledTime: time }, env);
+  const point = async () => (await (await range(db, "24h")).json()).points[0];
+  await scheduled(now);
+  assert.equal((await point()).price_gbp_mwh, null);
+  assert.equal(
+    db.prepare("SELECT first_recorded_at FROM settlement_periods WHERE start_time = ?").bind(mid.startTime).first()
+      ?.first_recorded_at,
+    null,
+  );
+  assert.equal((await recordedTimes(db, [mid.startTime])).size, 0);
+  db.prepare("UPDATE settlement_periods SET first_recorded_at = '2026-12-28T17:40:00.000Z' WHERE start_time = ?")
+    .bind(mid.startTime)
+    .run();
+  assert.equal((await recordedTimes(db, [mid.startTime])).size, 0);
+  prices.push(quote);
+  await scheduled(now + 5 * 60_000);
+  const priced = await point();
+  assert.equal(priced.price_gbp_mwh, 72.28);
+  assert.equal(priced.recorded_at, "2026-12-28T17:50:00Z");
+  assert.equal(priced.updated_at, "2026-12-28T17:50:00.000Z");
+  assert.equal(
+    db.prepare("SELECT first_recorded_at FROM settlement_periods WHERE start_time = ?").bind(mid.startTime).first()
+      ?.first_recorded_at,
+    "2026-12-28T17:50:00.000Z",
+  );
+  assert.equal((await recordedTimes(db, [mid.startTime])).get(mid.startTime), "2026-12-28T17:50:00Z");
 });
 
 await test("settlement upserts keep the first recorded time across replays and revisions", async (t) => {
