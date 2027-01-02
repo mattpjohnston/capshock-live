@@ -110,6 +110,7 @@ await test("negative and zero prices keep settlement time and date without over-
       "The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is " + expected + " p/kWh.",
     );
     assert.doesNotMatch(headline, /101% below/i);
+    assert.doesNotMatch(headline, /% below/i);
     const reading = expected.replace(/^(?:negative|zero), at /, "");
     assert.equal(await page.locator(".quote data").textContent(), reading + "p/kWh");
     if (price < 0) assert.ok((await page.getByRole("main").innerText()).includes("low of " + reading + " p/kWh"));
@@ -322,7 +323,35 @@ await test("unknown pages have an HTML route home and unknown ranges default to 
   assert.equal((await api.json()).error, "Not found.");
 });
 
-await test("the first screen explains wholesale and the January rise, with one retail rate and waitlist", async (t) => {
+await test("headline separates wholesale from the household cap rate for positive, zero and negative prices", async (t) => {
+  const quote = { ...mid };
+  const { page } = await dashboard(t, {}, { MID: [quote] });
+  quote.price = 72.28;
+  await page.goto("https://capshock.live/");
+  const positive = await page.getByRole("heading", { level: 1 }).innerText();
+  assert.match(positive, /live GB wholesale electricity price/i);
+  assert.match(
+    positive,
+    /17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
+  );
+  assert.ok(positive.includes("Wholesale is not the household rate: the cap also covers networks and other costs."));
+  assert.doesNotMatch(positive, /raises the typical gas and electricity bill by 26%/);
+  for (const [price, state] of [
+    [0, "zero, at 0.00"],
+    [-52, "negative, at -5.20"],
+  ]) {
+    quote.price = price;
+    await page.goto("https://capshock.live/");
+    const headline = await page.getByRole("heading", { level: 1 }).innerText();
+    assert.equal(
+      headline,
+      "The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is " + state + " p/kWh.",
+    );
+    assert.doesNotMatch(headline, /% below/i);
+  }
+});
+
+await test("the first screen explains wholesale against the cap, with one retail rate and waitlist", async (t) => {
   const { page } = await dashboard(t, {}, windyHalfHour());
   await page.goto("https://capshock.live/");
   const title = await page.getByRole("heading", { level: 1 }).innerText();
@@ -331,7 +360,8 @@ await test("the first screen explains wholesale and the January rise, with one r
     title,
     /17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
   );
-  assert.match(title, /\.\s+Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%\./);
+  assert.match(title, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
+  assert.doesNotMatch(title, /raises the typical gas and electricity bill by 26%/);
   const text = await page.getByRole("main").innerText();
   assert.match(text, /Wholesale only/);
   assert.equal(text.match(/32\.69\s*p\/kWh/g)?.length, 1);
@@ -462,6 +492,7 @@ await test("share card labels the price directly and gives wind held back in GW"
     text,
     /The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
   );
+  assert.match(text, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
   assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);

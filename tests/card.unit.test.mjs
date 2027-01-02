@@ -70,7 +70,8 @@ await test("share card shows CapShock Live and live headline without workers.dev
     ),
     text,
   );
-  assert.ok(text.includes("Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%."), text);
+  assert.ok(text.includes("Wholesale is not the household rate: the cap also covers networks and other costs."), text);
+  assert.doesNotMatch(text, /raises the typical gas and electricity bill by 26%/);
   assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i);
   assert.doesNotMatch(text, /workers\.dev|matthewjohnston89|https?:\/\//i);
   assert.match(svg, /fill="#43e6ac"[^>]*>78% below<\/tspan>/);

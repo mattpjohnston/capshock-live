@@ -97,7 +97,7 @@ function headline(s: Snapshot) {
     gap === 0
       ? "close to"
       : `<strong class="${delta < 0 ? "below" : "above"}">${gap}% ${delta < 0 ? "below" : "above"}</strong>`;
-  return `${subject} for ${settlement(start)} on ${utcDate(start)} is <data>${price(s.price)} p/kWh</data>, ${comparison} the GB average Direct Debit rate of <data>${s.cap} p/kWh</data> for Q1 2027. <small>Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%.</small>`;
+  return `${subject} for ${settlement(start)} on ${utcDate(start)} is <data>${price(s.price)} p/kWh</data>, ${comparison} the GB average Direct Debit rate of <data>${s.cap} p/kWh</data> for Q1 2027. <small>Wholesale is not the household rate: the cap also covers networks and other costs.</small>`;
 }
 
 function curve(s: Snapshot, range: HistoryRange, archive: Archive | null, embed: boolean) {
