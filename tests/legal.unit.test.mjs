@@ -65,6 +65,9 @@ await test("terms cover the operator, advice, cancellation, refunds and the 14-d
   for (const required of [
     "[PLACEHOLDER: Legal Name]",
     "[PLACEHOLDER: Registered/Business Address]",
+    "[PLACEHOLDER: Contact Email]",
+    "governed by the law of [PLACEHOLDER: Governing Law Jurisdiction (e.g. England and Wales)]",
+    "Scotland or Northern Ireland",
     "Elexon BMRS",
     "NESO",
     "Ofgem",
@@ -75,6 +78,9 @@ await test("terms cover the operator, advice, cancellation, refunds and the 14-d
     "Digital Markets, Competition and Consumers Act 2024",
   ])
     assert.ok(terms.includes(required), required);
+  const cancelling = terms.split("How to cancel")[1].split("Your 14-day right")[0];
+  assert.match(cancelling, /include the email address you used at checkout/);
+  assert.doesNotMatch(terms, /support@|from the address you used/);
 });
 
 await test("terms quote each plan exactly as checkout sends it to Stripe", async (t) => {

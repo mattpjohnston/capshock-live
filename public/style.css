@@ -76,7 +76,8 @@ h1,
 h2,
 h3,
 p,
-ul {
+ul,
+blockquote {
   margin: 0;
 }
 h1,
@@ -1339,8 +1340,14 @@ footer [aria-current] {
   margin-top: var(--space-02);
 }
 .legal blockquote {
-  margin-inline: 0;
   border-left: var(--rule);
+}
+.legal mark {
+  background: var(--selected);
+  color: var(--amber);
+  padding-inline: var(--space-02);
+  border-radius: var(--radius);
+  box-decoration-break: clone;
 }
 .matrix {
   overflow-x: auto;

@@ -3,7 +3,9 @@ import { home, privacy, terms } from "./discovery.ts";
 import { documentHtml } from "./site.tsx";
 
 const updated = "2027-01-02";
-const support = <a href="mailto:support@capshock.live">support@capshock.live</a>;
+const updatedLabel = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" }).format(
+  Date.parse(updated),
+);
 
 // Draft markers stay visible on the page until the operator supplies each detail.
 function Placeholder({ name }: { name: string }) {
@@ -28,7 +30,7 @@ function legalHtml(page: typeof privacy | typeof terms, description: string, int
         <div>
           <p>{intro}</p>
           <p class="source">
-            Last updated <time datetime={updated}>2 January 2027</time>
+            Last updated <time datetime={updated}>{updatedLabel}</time>
           </p>
         </div>
       </section>
@@ -208,7 +210,9 @@ function termsHtml() {
         <p>
           Address: <Placeholder name="Registered/Business Address" />
         </p>
-        <p>Email: {support}</p>
+        <p>
+          Email: <Placeholder name="Contact Email" />
+        </p>
         <p>
           Our <a href={privacy.path}>privacy notice</a> explains how we use your personal data.
         </p>
@@ -255,17 +259,20 @@ function termsHtml() {
         <h3>Access</h3>
         <p>
           Pro unlocks in the browser you use at checkout. The capshock_pro cookie keeps it unlocked for 30 days. If you
-          lose access, email {support} from the address you used at checkout and we will restore it.
+          lose access, email <Placeholder name="Contact Email" /> and include the email address you used at checkout. We
+          will send a link to that address to restore Pro.
         </p>
       </Section>
       <Section title="How to cancel">
         <p>
           You can cancel at any time without giving a reason. Cancel online at{" "}
-          <Placeholder name="Online Cancellation Link" />, or email {support} from the address you used at checkout.
+          <Placeholder name="Online Cancellation Link" />, or email <Placeholder name="Contact Email" /> and include the
+          email address you used at checkout. You can write from any address.
         </p>
         <p>
           Cancelling stops the next renewal. You keep Pro until the end of the month or year you have paid for. We will
-          confirm the end date by email, within 24 hours if you cancel online or three working days if you email us.
+          confirm the end date to your checkout email address, within 24 hours if you cancel online or three working
+          days if you email us.
         </p>
       </Section>
       <Section title="Your 14-day right to cancel">
@@ -308,8 +315,8 @@ function termsHtml() {
         </p>
         <p>
           The Consumer Rights Act 2015 says digital content must be as described, fit for purpose and of satisfactory
-          quality, and services must be provided with reasonable care and skill. If Pro falls short, email {support}.
-          You may be entitled to a fix, a price reduction or a refund.
+          quality, and services must be provided with reasonable care and skill. If Pro falls short, email{" "}
+          <Placeholder name="Contact Email" />. You may be entitled to a fix, a price reduction or a refund.
         </p>
       </Section>
       <Section title="Fair use">
@@ -331,8 +338,13 @@ function termsHtml() {
       </Section>
       <Section title="Complaints and disputes">
         <p>
-          Email {support} and we will try to put things right. UK law applies to these terms. You can bring a claim in
-          the courts of the part of the UK where you live.
+          Email <Placeholder name="Contact Email" /> and we will try to put things right.
+        </p>
+        <p>
+          These terms are governed by the law of{" "}
+          <Placeholder name="Governing Law Jurisdiction (e.g. England and Wales)" />. You can bring a claim in the
+          courts of the part of the UK where you live. If you live in Scotland or Northern Ireland, you also keep any
+          consumer protection that the law there gives you and a contract cannot remove.
         </p>
       </Section>
       <Section title="Changes to these terms">
