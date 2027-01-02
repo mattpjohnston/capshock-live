@@ -632,6 +632,7 @@ td {
 .reductions .place {
   text-align: left;
   font-family: var(--sans);
+  padding-right: var(--space-04);
 }
 .reductions th:first-child {
   padding-right: var(--space-04);
@@ -782,6 +783,12 @@ dialog::backdrop {
 }
 dialog .heading {
   margin-bottom: var(--space-05);
+  flex-wrap: nowrap;
+  align-items: start;
+}
+dialog .heading h2 {
+  min-width: 0;
+  flex: 1;
 }
 .close {
   padding: 0;

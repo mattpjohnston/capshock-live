@@ -476,6 +476,65 @@ await test("visitor copy fixes: farm locations and reason, mobile postcode resul
   assert.deepEqual(errors, []);
 });
 
+await test("alerts dialog keeps Close beside the title on mobile", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  for (const [width, height] of [
+    [390, 844],
+    [375, 667],
+    [320, 568],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("https://capshock.live/");
+    await page.getByRole("button", { name: "Negative price alert waitlist", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Join the negative price alert waitlist" });
+    await dialog.waitFor();
+    const title = await dialog.getByRole("heading", { name: "Join the negative price alert waitlist" }).boundingBox();
+    const close = await dialog.getByRole("button", { name: "Close" }).boundingBox();
+    const heading = await dialog.locator(".heading").boundingBox();
+    assert.ok(title && close && heading, `missing boxes at ${width}px`);
+    assert.ok(
+      close.y < title.y + title.height && close.y + close.height > title.y,
+      `Close must share the title row at ${width}px`,
+    );
+    assert.ok(close.x > title.x + title.width - 1, `Close must sit right of the title at ${width}px`);
+    assert.ok(close.x > heading.x + heading.width / 2, `Close must sit on the right at ${width}px`);
+    assert.ok(
+      Math.abs(close.x + close.width - (heading.x + heading.width)) <= 1,
+      `Close must align to the right edge at ${width}px`,
+    );
+    await page.keyboard.press("Escape");
+  }
+  assert.deepEqual(errors, []);
+});
+
+await test("wind farm Location header keeps clear of Average reduction at 320px", async (t) => {
+  const feeds = windyHalfHour([["T_WDNSO-1", "West of Duddon Sands unit 1", 900]]);
+  const { page, errors } = await dashboard(t, {}, feeds);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+  const table = page.getByRole("table", { name: /Largest wind farm/ });
+  const metrics = await table.evaluate((tableEl) => {
+    const headers = [...tableEl.querySelectorAll("thead th")];
+    const location = headers.find((th) => th.textContent.trim() === "Location");
+    const average = headers.find((th) => th.textContent.trim() === "Average reduction");
+    const range = document.createRange();
+    range.selectNodeContents(location);
+    const locationRect = range.getBoundingClientRect();
+    range.selectNodeContents(average);
+    const averageRect = range.getBoundingClientRect();
+    return {
+      gap: averageRect.left - locationRect.right,
+      paddingRight: parseFloat(getComputedStyle(location).paddingRight),
+      name: tableEl.querySelector("tbody th")?.textContent.trim(),
+    };
+  });
+  assert.equal(metrics.name, "West of Duddon Sands");
+  assert.ok(metrics.gap >= 8, `Location header gap too small: ${metrics.gap}px`);
+  assert.equal(metrics.paddingRight, 12);
+  assert.deepEqual(errors, []);
+});
+
 async function submitPostcodeWithKeyboard(t, { hasTouch, width, height }) {
   const { page, errors } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london }, true, { hasTouch });
   await page.setViewportSize({ width, height });
