@@ -41,7 +41,7 @@ Build **ONLY Brief #1 (CapShock Live)** from the studio brief (ignore Briefs #2 
    - Right panel: **Today's 24h GB Wholesale Price Curve (p/kWh)** plotted in crisp SVG directly against a glowing red horizontal reference line (`1 JAN 2027 OFGEM CAP`). Whenever wholesale is below the cap or negative, highlight in electric green and show the live delta banner (`Wholesale is now X% below the Jan 2027 cap` or `NEGATIVE WHOLESALE`).
    - Instant **UK outward postcode lookup** (e.g. `EH1`, `SW1A`, `M1`, `BT1`) calling `/api/regional?postcode=...` to highlight regional DNO generation mix and intensity.
 2. **Shareable Live Card (`/api/card.svg` and one-click Copy/Download Live X Card):**
-   - Clean 1200x675 dark-mode SVG card rendered live from current telemetry with watermark + attributions.
+   - Clean dark-mode SVG card rendered live from current telemetry with product name, live headline and attributions. Desktop and default `/api/card.svg` use a 1200x675 widescreen layout (1200x675 PNG export). Phones (`<= 40rem`) use the 540x780 portrait layout (`/api/card.svg?layout=phone`) with 1080x1560 PNG export.
 3. **White-Label Journalist Embed (`/embed`):**
    - Clean chromeless live iframe view suitable for newsrooms & newsletters.
 4. **Data Export (`/api/snapshot`, `/api/export.csv`, `/api/export.json`):**

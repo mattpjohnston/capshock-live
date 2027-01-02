@@ -11,6 +11,9 @@ const plainText = (svg) =>
     .replaceAll(/\s+/g, " ")
     .trim();
 
+const bareHostOrUrl = /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i;
+const forbiddenCardText = /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i;
+
 function makeSnapshot(overrides = {}) {
   const start = "2026-12-28T17:00:00Z";
   const current = {
@@ -72,8 +75,9 @@ await test("share card shows CapShock Live and live headline without workers.dev
   );
   assert.ok(text.includes("Wholesale is not the household rate: the cap also covers networks and other costs."), text);
   assert.doesNotMatch(text, /raises the typical gas and electricity bill by 26%/);
-  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i);
-  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89|https?:\/\//i);
+  assert.doesNotMatch(svg, forbiddenCardText);
+  assert.doesNotMatch(text, forbiddenCardText);
+  assert.doesNotMatch(text, bareHostOrUrl);
   assert.match(svg, /fill="#43e6ac"[^>]*>78% below<\/tspan>/);
 });
 
@@ -204,8 +208,9 @@ await test("phone share card keeps product name, live headline, attributions and
   ]) {
     assert.ok(text.includes(credit), credit);
   }
-  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89|matt|johnston/i);
-  assert.doesNotMatch(text, /https?:\/\//i);
+  assert.doesNotMatch(svg, forbiddenCardText);
+  assert.doesNotMatch(text, forbiddenCardText);
+  assert.doesNotMatch(text, bareHostOrUrl);
   const sizes = [...svg.matchAll(/font-size="(\d+(?:\.\d+)?)"/g)].map((m) => Number(m[1]));
   assert.ok(sizes.length > 0);
   // At 350px rendered width on a 390px phone, every text element must stay at least 10px high.

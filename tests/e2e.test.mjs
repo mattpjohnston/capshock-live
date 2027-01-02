@@ -49,11 +49,16 @@ await test("instrument, chromeless embed and share card credit the sources", asy
         /CapShock|Get alerts|Join alert waitlist|<header|checkout/i,
       );
     if (path.endsWith("svg")) {
+      const cardText = body
+        .replaceAll(/<[^>]+>/g, " ")
+        .replaceAll(/\s+/g, " ")
+        .trim();
       assert.match(body, /width="1200" height="675"/);
       assert.match(body, /CapShock Live/);
       assert.match(body, /78% below/);
       assert.match(body, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
-      assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston/i);
+      assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i);
+      assert.doesNotMatch(cardText, /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i);
     }
   }
   const phone = await get("/api/card.svg?layout=phone");
@@ -75,8 +80,8 @@ await test("instrument, chromeless embed and share card credit the sources", asy
   ]) {
     assert.ok(phoneText.includes(credit), credit);
   }
-  assert.doesNotMatch(phoneSvg, /workers\.dev|matthewjohnston89|matt|johnston/i);
-  assert.doesNotMatch(phoneText, /https?:\/\//i);
+  assert.doesNotMatch(phoneSvg, /workers\.dev|matthewjohnston89|matt|johnston|capshock\.live/i);
+  assert.doesNotMatch(phoneText, /https?:\/\/|\b[a-z0-9-]+\.[a-z]{2,}\b/i);
   assert.equal((await get("/api/card.svg?layout=poster")).status, 400);
 });
 await test("settlement prices, positive supply and distinct constraint acceptances", async (t) => {
