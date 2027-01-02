@@ -52,7 +52,7 @@ function structured(page: Page, url: string) {
       });
   }
   const graph = [
-    { "@type": "Organization", ...publisher, name: brand, url: origin + "/", email: "support@capshock.live" },
+    { "@type": "Organization", ...publisher, name: brand, url: origin + "/" },
     { "@type": "WebSite", ...site, name: brand, url: origin + "/", publisher },
     {
       "@type": "WebPage",
@@ -140,7 +140,7 @@ function Footer({ path, embed }: { path: string; embed: boolean }) {
             ))}
           </nav>
           <div>
-            <a href="mailto:support@capshock.live">support@capshock.live</a>
+            <a href="/feedback">Feedback</a>
           </div>
         </>
       )}

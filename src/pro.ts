@@ -1,4 +1,4 @@
-import { columns, type SettlementPoint } from "./archive.ts";
+import { columns, type ExportPoint } from "./archive.ts";
 import { entitlement } from "./stripe.ts";
 import { error } from "./http.ts";
 
@@ -30,7 +30,7 @@ export async function exportArchive(req: Request, env: Env, json: boolean) {
   const encoder = new TextEncoder();
   const body = new ReadableStream({
     async pull(controller) {
-      const { results } = await query.bind(cursor).all<SettlementPoint>();
+      const { results } = await query.bind(cursor).all<ExportPoint>();
       const lines = json
         ? results.map((row) => JSON.stringify(row)).join(",")
         : results

@@ -1,4 +1,4 @@
-import { iso, minute, type Archive } from "./archive.ts";
+import { iso, minute, recordedTime, type Archive } from "./archive.ts";
 import type { Snapshot } from "./data.ts";
 import { january, regionalCaps } from "./rates.ts";
 
@@ -56,25 +56,27 @@ export const llms = [
 
 // The guides and Q1 tables first appeared on 28 December. A failed feed
 // supplies no new evidence of a change, even when the snapshot is fresh.
-function latest(...times: (string | undefined)[]) {
-  return iso(Math.max(Date.parse("2026-12-28"), ...times.filter((value) => value !== undefined).map(Date.parse)));
+function latest(...times: (string | null | undefined)[]) {
+  return iso(Math.max(Date.parse("2026-12-28"), ...times.filter((value) => value != null).map(Date.parse)));
 }
 
 export function pageModified(page: Guide | typeof home, s: Snapshot, archive: Archive | null = null) {
+  const priceTime = s.current?.recordedAt;
   if ("nesoId" in page) {
     const forecast = s.regions.find((area) => area.regionid === page.nesoId);
-    return latest(s.current?.start, forecast?.time);
+    return latest(priceTime, forecast?.time);
   }
-  if (page.path === retail.path) return latest(s.current?.start);
+  if (page.path === retail.path) return latest(priceTime);
 
   // The rolling wind interval is displayed to the minute, even at zero.
   const windEnd = s.turnDown ? iso(Math.floor(Date.parse(s.turnDown.to) / minute) * minute) : undefined;
   if (page.path === wind.path) return latest(windEnd, s.turnDown?.windMwh ? s.fuel?.time : undefined);
 
-  const marketTime = latest(s.rollingPrices.at(-1)?.start, s.fuel?.time, s.carbon?.time);
+  const marketTime = latest(s.rollingPrices.at(-1)?.recordedAt, s.fuel?.time, s.carbon?.time);
   if (page.path === market.path) return marketTime;
   const archivedPrice = archive?.points.findLast((row) => row.price_gbp_mwh !== null);
-  return latest(marketTime, archivedPrice?.start_time, windEnd, s.constraints?.[0]?.time);
+  const archivedTime = archivedPrice?.recorded_at ? recordedTime(archivedPrice.recorded_at) : undefined;
+  return latest(marketTime, archivedTime, windEnd, s.constraints?.[0]?.time);
 }
 
 export function sitemap(s: Snapshot, archive: Archive | null) {

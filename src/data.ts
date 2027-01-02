@@ -1,6 +1,14 @@
 import { heldEnergy, instructions, notifications } from "./curtailment.ts";
 import { unitId } from "./wind-farms.ts";
-import { halfHour, iso, minute, periodStart, storeSettlements, type SettlementInput } from "./archive.ts";
+import {
+  halfHour,
+  iso,
+  minute,
+  periodStart,
+  recordedTimes,
+  storeSettlements,
+  type SettlementInput,
+} from "./archive.ts";
 
 // GB average Direct Debit electricity unit rate, Ofgem, Jan to Mar 2027.
 const cap = 32.69;
@@ -65,6 +73,7 @@ function market(value: unknown, now: number) {
       gbpMwh: number;
       penceKwh: number;
       volumeMwh: number;
+      recordedAt: string | null;
     }
   >();
   for (const row of rows(value)) {
@@ -94,6 +103,7 @@ function market(value: unknown, now: number) {
       gbpMwh: price,
       penceKwh: Number((price / 10).toFixed(3)),
       volumeMwh: volume,
+      recordedAt: null,
     });
   }
   return [...prices.values()].toSorted((a, b) => a.start.localeCompare(b.start));
@@ -458,6 +468,13 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
     curtailment(now, Boolean(ctx && db), true),
   ]);
   const settlements = market(mid, now);
+  if (db && settlements.length) {
+    const times = await recordedTimes(
+      db,
+      settlements.map((quote) => quote.start),
+    ).catch(() => new Map<string, string>());
+    for (const quote of settlements) quote.recordedAt = times.get(quote.start) ?? null;
+  }
   if (ctx && db) {
     ctx.waitUntil(
       archiveGrid(db, { prices: settlements, fuel, curtailment: plan }, now).catch(() => {
@@ -498,7 +515,7 @@ export type Snapshot = Awaited<ReturnType<typeof collect>>;
 export async function snapshot(origin: string, ctx?: ExecutionContext, db?: D1Database): Promise<Snapshot> {
   const now = Date.now();
   const cache = typeof caches === "undefined" ? null : caches.default;
-  const key = origin + "/api/snapshot?wave=4&minute=" + Math.floor(now / minute);
+  const key = origin + "/api/snapshot?wave=5&minute=" + Math.floor(now / minute);
   const hit = await cache?.match(key).catch(() => undefined);
   if (hit) return hit.json<Snapshot>();
   const result = await collect(now, ctx, db);

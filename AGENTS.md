@@ -21,7 +21,7 @@ Build **ONLY Brief #1 (CapShock Live)** from the studio brief (ignore Briefs #2 
 - Workers build/types/deploy: use the Cloudflare `cf` CLI (`cloudflare.config.ts`, `cf dev`, `cf build`, `cf deploy`, `cf workers types`, `cf workers secrets`). Never add `wrangler` or `wrangler.jsonc`. Run `pnpm run types` (`cf workers types`) after any binding change; deploy staging preview via `cf deploy` (or `pnpm exec cf deploy`).
 - Keep `pnpm run typecheck && pnpm run build && pnpm run test:e2e` AND `npm run typecheck && npm run build && npm run test:e2e` passing with exit 0.
 - No paid service beyond Cloudflare Workers Paid and Stripe. No unnecessary runtime dependencies — prefer Web APIs, Workers built-ins, and zero-dependency SVG/HTML/CSS.
-- Public pages show only the **CapShock Live** brand and `support@capshock.live`. Never name the owner or describe how the business is run.
+- Public pages show only the **CapShock Live** brand. Never name the owner or describe how the business is run.
 - Never mix Stripe test and live mode. Staging preview uses **Stripe test mode only** (`STRIPE_TEST_SECRET_KEY` / `sk_test_...`). If `STRIPE_TEST_SECRET_KEY` is not yet configured in the Worker secret, fail gracefully with a clear non-500 JSON response rather than crashing, and never hardcode any secret or fake payment success.
 - No invented numbers, testimonials, or claims. All live telemetry must come from the real verified endpoints (with graceful stale-cache / honest unavailable state if an upstream feed hiccups):
   1. Elexon BMRS `FUELINST`: `https://data.elexon.co.uk/bmrs/api/v1/datasets/FUELINST/stream?format=json`
@@ -48,7 +48,7 @@ Build **ONLY Brief #1 (CapShock Live)** from the studio brief (ignore Briefs #2 
    - Structured JSON and CSV settlement/generation snapshots.
 5. **Day-1 Upgrade Hook (`/api/checkout` + Pro modal/drawer):**
    - Stripe Checkout (test mode) for **£7/month** or **£19/year Early Pass — CapShock Pro** (threshold/negative alerts, full CSV/JSON history export, white-label iframe embed) plus free alert signup form (`/api/alerts`).
-   - Quiet footer link: `Need a custom live data instrument? Fixed-scope commission` -> `mailto:support@capshock.live`.
+   - Quiet footer link: `Feedback` -> `/feedback` (page with a message form).
 6. **Health & E2E Tests:**
    - `/health` returns HTTP 200 JSON `{ ok: true, service: "capshock-live", ... }`.
    - `tests/e2e.test.mjs` exercises the real Worker `fetch` handler (HTML `/`, `/embed`, `/health`, `/api/card.svg`, `/api/snapshot`, `/api/export.csv`, `/api/checkout` validation, attribution presence, and no-owner-name check).

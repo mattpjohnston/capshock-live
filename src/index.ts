@@ -1,5 +1,5 @@
 import { guides, llms, robots, sitemap } from "./discovery.ts";
-import { guide, notFound } from "./guides.tsx";
+import { feedbackPage, guide, notFound } from "./guides.tsx";
 import { postcodePattern, emailPattern } from "./inputs.ts";
 import { collectArchive, csv, object, snapshot } from "./data.ts";
 import { ogPng } from "./og.ts";
@@ -10,6 +10,44 @@ import { checkout, entitlement, isLiveStripe, proStatus, webhook } from "./strip
 import { regional } from "./rates.ts";
 import { error, rawBody } from "./http.ts";
 import { exportArchive, saveAlert } from "./pro.ts";
+
+const feedbackHtml = (state: { sent?: boolean; error?: string } = {}, status = 200) =>
+  html(feedbackPage(state), false, status, "same-origin");
+
+async function feedback(req: Request, env: Env) {
+  const url = new URL(req.url);
+  if (req.method !== "POST") return feedbackHtml({ sent: url.searchParams.get("sent") === "1" });
+  if (req.headers.has("origin") && req.headers.get("origin") !== url.origin)
+    return feedbackHtml({ error: "Use this site's form." }, 403);
+  const type = req.headers.get("content-type") ?? "";
+  if (!type.startsWith("application/x-www-form-urlencoded") && !type.startsWith("application/json"))
+    return feedbackHtml({ error: "Send the feedback form." }, 415);
+  const raw = await rawBody(req, 16_384);
+  if (typeof raw !== "string") return feedbackHtml({ error: "We couldn't read that message. Try again." }, raw.status);
+  let message = "";
+  try {
+    if (type.startsWith("application/json")) {
+      const body: unknown = JSON.parse(raw);
+      if (object(body) && typeof body["message"] === "string") message = body["message"].trim();
+    } else {
+      message = (new URLSearchParams(raw).get("message") ?? "").trim();
+    }
+  } catch {
+    return feedbackHtml({ error: "Invalid feedback message." }, 400);
+  }
+  if (!message || message.length > 4000)
+    return feedbackHtml(
+      { error: message ? "Keep your feedback under 4,000 characters." : "Enter a feedback message." },
+      400,
+    );
+  try {
+    const result = await env.ALERTS.prepare("INSERT INTO feedback_messages (message) VALUES (?)").bind(message).run();
+    if (result.success) return feedbackHtml({ sent: true });
+  } catch {
+    /* A missing binding or migration must never pretend feedback was saved. */
+  }
+  return feedbackHtml({ error: "We couldn't save your feedback. Try again later." }, 503);
+}
 
 async function submit(req: Request, env: Env, path: string) {
   const origin = new URL(req.url).origin;
@@ -54,6 +92,10 @@ export default {
     if (path === "/api/stripe/webhook") return req.method === "POST" ? webhook(req, env) : error("Use POST.", 405);
     if (path === "/api/alerts" || path === "/api/checkout" || path === "/api/pro/alert") {
       return req.method === "POST" ? submit(req, env, path) : error("Use POST.", 405);
+    }
+    if (path === "/feedback") {
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "POST") return error("Use GET or POST.", 405);
+      return feedback(req, env);
     }
     if (req.method !== "GET" && req.method !== "HEAD") return error("Use GET.", 405);
     if (path === "/api/pro/status") return proStatus(req, env);
@@ -159,13 +201,13 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-function html(body: string, embed = false, status = 200) {
+function html(body: string, embed = false, status = 200, referrerPolicy = "no-referrer") {
   return new Response(body, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      "Referrer-Policy": referrerPolicy,
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy":
         "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; object-src 'none'; frame-ancestors " +

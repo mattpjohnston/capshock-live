@@ -116,8 +116,15 @@ await test("each public page has a unique canonical, social cards, connected str
     for (const type of ["Organization", "WebSite", "WebPage", "Dataset"]) assert.ok(nodes[type], type);
     assert.equal(nodes.WebPage.url, url);
     assert.equal(nodes.WebPage.mainEntity["@id"], nodes.Dataset["@id"]);
-    const expected = path === "/" || path === wind ? "17:45" : path === market ? "17:40" : "17:00";
-    assert.equal(nodes.Dataset.dateModified, "2026-12-28T" + expected + ":00Z", path);
+    const expected =
+      path === "/" || path === wind
+        ? "2026-12-28T17:45:00Z"
+        : path === market
+          ? "2026-12-28T17:40:00Z"
+          : path === "/region/south-scotland"
+            ? "2026-12-28T17:00:00Z"
+            : "2026-12-28T00:00:00Z";
+    assert.equal(nodes.Dataset.dateModified, expected, path);
     assert.equal(nodes.WebPage.dateModified, nodes.Dataset.dateModified, path);
     if (path === "/" || regions.includes(path)) {
       assert.equal(nodes.Dataset.temporalCoverage, "2026-10-01/2027-03-31");
@@ -211,6 +218,45 @@ await test("crawl files agree with the public directory", async (t) => {
   assert.deepEqual(new Set(entries.keys()), new Set(paths.map((p) => origin + p)));
 });
 
+await test("pages, structured data and llms.txt omit the broken support address and show Feedback", async (t) => {
+  setup(t);
+  for (const path of ["/", "/embed", "/feedback", cap, market, wind, "/region/london", "/missing-story"]) {
+    const response = await get(path);
+    assert.equal(response.status, path === "/missing-story" ? 404 : 200, path);
+    const html = await response.text();
+    assert.doesNotMatch(html, /support@capshock\.live|mailto:[^"'\s]*capshock\.live/i, path);
+    if (path !== "/missing-story") assert.equal(graph(html).Organization.email, undefined, path);
+    if (path === "/") assert.match(html, /<footer[\s\S]*<a href="\/feedback">Feedback<\/a>[\s\S]*<\/footer>\s*<\/div>/);
+    if (path === "/embed") assert.doesNotMatch(html, />Feedback<\/a>/);
+    if (path === "/feedback") {
+      assert.match(html, /<h1>Feedback<\/h1>/);
+      assert.match(html, /<form method="post" action="\/feedback">/);
+      assert.match(html, /id="feedback-message" name="message"/);
+      assert.doesNotMatch(html, /Join (the )?alert waitlist|CapShock Pro|£7\/month|£19\/year/i);
+    }
+  }
+  const llms = await (await get("/llms.txt")).text();
+  assert.doesNotMatch(llms, /support@capshock\.live|mailto:[^"'\s]*capshock\.live/i);
+  const db = database(t);
+  const env = { ALERTS: db };
+  const message = "Please add a CSV column for interconnection.";
+  const posted = await get("/feedback", env, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ message }).toString(),
+  });
+  assert.equal(posted.status, 200);
+  assert.match(await posted.text(), /Thanks\. Your feedback has been received\./);
+  assert.equal(db.prepare("SELECT message FROM feedback_messages").first().message, message);
+  const empty = await get("/feedback", env, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "message=",
+  });
+  assert.equal(empty.status, 400);
+  assert.match(await empty.text(), /Enter a feedback message\./);
+});
+
 async function sitemapDates(env) {
   const r = await get("/sitemap.xml", env);
   assert.equal(r.status, 200);
@@ -243,7 +289,7 @@ await test("sitemap and graph follow only the readings shown on each page", asyn
   const check = async (expected) => {
     const dates = await sitemapDates(env);
     for (const [path, stamp] of Object.entries(expected)) {
-      const date = "2026-12-28T" + stamp + ":00Z";
+      const date = stamp.endsWith("Z") ? "2026-12-28T" + stamp : "2026-12-28T" + stamp + ":00Z";
       assert.equal(dates.get(origin + path), date, path);
       const nodes = graph(await (await get(path, env)).text());
       assert.equal(nodes.Dataset.dateModified, date, path);
@@ -251,19 +297,54 @@ await test("sitemap and graph follow only the readings shown on each page", asyn
     }
   };
   const london = "/region/london";
-  const unchanged = { [london]: "17:30", "/region/yorkshire": "17:00", [cap]: "17:00", [market]: "17:40" };
-  await check({ ...unchanged, "/": "17:45", [wind]: "17:45" });
+  const firstRecorded = "17:45:02.001Z";
+  await check({
+    [london]: "17:30",
+    "/region/yorkshire": "00:00",
+    [cap]: "00:00",
+    [market]: "17:40",
+    "/": "17:45",
+    [wind]: "17:45",
+  });
   db.prepare(
-    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,'MID','2026-12-28T17:45:02.001Z')",
+    "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,82,'MID','2026-12-28T17:45:02.001Z')",
   ).run();
   t.mock.timers.tick(40000);
-  await check({ ...unchanged, "/": "17:45", [wind]: "17:45" });
+  await check({
+    [london]: firstRecorded,
+    "/region/yorkshire": firstRecorded,
+    [cap]: firstRecorded,
+    [market]: firstRecorded,
+    "/": firstRecorded,
+    [wind]: "17:45",
+  });
   t.mock.timers.tick(20000);
-  await check({ ...unchanged, "/": "17:46", [wind]: "17:46" });
+  await check({
+    [london]: firstRecorded,
+    "/region/yorkshire": firstRecorded,
+    [cap]: firstRecorded,
+    [market]: firstRecorded,
+    "/": "17:46",
+    [wind]: "17:46",
+  });
   quote.startTime = "2026-12-28T17:30:00Z";
-  await check({ [cap]: "17:30", "/region/yorkshire": "17:30", [market]: "17:40" });
+  await check({ [cap]: "00:00", "/region/yorkshire": "00:00", [market]: "17:40" });
   for (const sample of samples) sample.publishTime = "2026-12-28T17:45:00Z";
-  await check({ [cap]: "17:30", [market]: "17:45", [wind]: "17:46" });
+  await check({ [cap]: "00:00", [market]: "17:45", [wind]: "17:46" });
+});
+
+await test("an unarchived quote does not take the snapshot clock as its recorded time", async (t) => {
+  setup(t, { MID: [mid], FUELINST: null, intensity: null, regional: null, BOALF: null });
+  const snapshot = await (await get("/api/snapshot")).json();
+  assert.equal(snapshot.current.recordedAt, null);
+  const first = await sitemapDates();
+  assert.equal(first.get(origin + cap), "2026-12-28T00:00:00Z");
+  t.mock.timers.tick(60000);
+  assert.deepEqual(await sitemapDates(), first);
+  for (const path of ["/", cap, market]) {
+    const nodes = graph(await (await get(path)).text());
+    assert.equal(nodes.Dataset.dateModified, first.get(origin + path), path);
+  }
 });
 
 await test("a missing feed never makes unchanged data look new", async (t) => {
@@ -281,9 +362,47 @@ await test("a missing feed never makes unchanged data look new", async (t) => {
     "INSERT INTO settlement_periods(start_time,settlement_date,settlement_period,price_gbp_mwh,source,updated_at) VALUES ('2026-12-28T17:00:00Z','2026-12-28',35,82,'MID','2026-12-28T17:45:02.001Z')",
   ).run();
   const dates = await sitemapDates({ ALERTS: db });
-  assert.equal(dates.get(origin + "/"), mid.startTime);
-  assert.equal(graph(await (await get("/", { ALERTS: db })).text()).Dataset.dateModified, mid.startTime);
+  assert.equal(dates.get(origin + "/"), "2026-12-28T17:45:02.001Z");
+  assert.equal(graph(await (await get("/", { ALERTS: db })).text()).Dataset.dateModified, "2026-12-28T17:45:02.001Z");
   assert.equal(dates.get(origin + market), first.get(origin + market));
+});
+
+await test("sitemap lastmod and JSON-LD dateModified use the first recorded price time", async (t) => {
+  setup(t, { MID: [mid], FUELINST: null, intensity: null, regional: null, BOALF: null });
+  const db = database(t);
+  db.prepare(
+    `INSERT INTO settlement_periods
+      (start_time, settlement_date, settlement_period, price_gbp_mwh, source, first_recorded_at, updated_at)
+     VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, 72.28, 'Elexon BMRS',
+       '2026-12-28T17:12:34.567Z', '2026-12-28T17:20:00.000Z')`,
+  ).run();
+  const env = { ALERTS: db };
+  const dates = await sitemapDates(env);
+  const recorded = "2026-12-28T17:12:34.567Z";
+  for (const path of ["/", cap, market, "/region/yorkshire"]) assert.equal(dates.get(origin + path), recorded, path);
+  assert.notEqual(dates.get(origin + cap), mid.startTime);
+  for (const path of ["/", cap, market]) {
+    const nodes = graph(await (await get(path, env)).text());
+    assert.equal(nodes.Dataset.dateModified, recorded, path);
+    assert.equal(nodes.WebPage.dateModified, recorded, path);
+  }
+});
+
+await test("a settlement row without a price does not supply a recorded time", async (t) => {
+  setup(t, { MID: [mid], FUELINST: null, intensity: null, regional: null, BOALF: null });
+  const db = database(t);
+  db.prepare(
+    `INSERT INTO settlement_periods
+      (start_time, settlement_date, settlement_period, price_gbp_mwh, source, updated_at)
+     VALUES ('2026-12-28T17:00:00Z', '2026-12-28', 35, NULL, 'Elexon BMRS', '2026-12-28T17:12:34.567Z')`,
+  ).run();
+  const env = { ALERTS: db };
+  const dates = await sitemapDates(env);
+  const recorded = "2026-12-28T00:00:00Z";
+  for (const path of ["/", cap, market, "/region/yorkshire"]) assert.equal(dates.get(origin + path), recorded, path);
+  assert.equal(graph(await (await get(cap, env)).text()).Dataset.dateModified, recorded);
+  t.mock.timers.tick(60000);
+  assert.deepEqual(await sitemapDates(env), dates);
 });
 
 await test("live hubs distinguish the retail bill, previous-day negative quotes and zero wind", async (t) => {
