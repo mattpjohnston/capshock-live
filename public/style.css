@@ -768,6 +768,14 @@ dialog {
 }
 dialog::backdrop {
   background: var(--backdrop);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+#share {
+  --dialog: 44rem;
+}
+#share .buttons > * {
+  flex: 1 0 auto;
 }
 dialog .heading {
   margin-bottom: var(--space-05);
@@ -965,6 +973,13 @@ dialog form {
   }
   dialog {
     padding: var(--space-05);
+  }
+  #share {
+    width: calc(100% - var(--space-05));
+    padding: var(--space-04);
+  }
+  #share .buttons > * {
+    padding-inline: var(--space-03);
   }
   footer div {
     align-items: start;

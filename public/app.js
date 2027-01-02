@@ -70,6 +70,22 @@ document.addEventListener("visibilitychange", () => {
   if (Date.now() - lastCheck >= 60000) void refresh();
 });
 window.addEventListener("online", () => void refresh());
+const phoneCard = matchMedia("(max-width: 40rem)");
+function loadShareCard() {
+  const img = select("#share img");
+  if (!img) return;
+  const phone = phoneCard.matches;
+  const base = phone ? "/api/card.svg?layout=phone" : "/api/card.svg";
+  const at = encodeURIComponent(statusNode().dataset.at);
+  img.width = phone ? 540 : 1200;
+  img.height = phone ? 780 : 675;
+  img.src = base + (phone ? "&at=" : "?at=") + at;
+  const link = select("#share .svg-link a");
+  if (link) link.href = base;
+}
+phoneCard.addEventListener("change", () => {
+  if (select("#share")?.open) loadShareCard();
+});
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
@@ -77,7 +93,7 @@ document.addEventListener("click", (event) => {
     if (button.dataset.open === "exports") select("#copied").textContent = "";
     if (button.dataset.open === "share") {
       select("#share [role=status]").textContent = "";
-      select("#share img").src = "/api/card.svg?at=" + encodeURIComponent(statusNode().dataset.at);
+      loadShareCard();
     }
     document.getElementById(button.dataset.open).showModal();
   }
@@ -342,10 +358,13 @@ async function checkout(button) {
 async function png() {
   const img = select("#share img");
   await img.decode();
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  const scale = width < 1000 ? 2 : 1;
   const canvas = document.createElement("canvas");
-  canvas.width = 1200;
-  canvas.height = 675;
-  canvas.getContext("2d").drawImage(img, 0, 0);
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(Error()))));
 }
 select("#copy")?.addEventListener("click", async () => {

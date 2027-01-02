@@ -627,6 +627,162 @@ await test("share card keeps the Ofgem cap label clear of the price trace when p
   assert.deepEqual(errors, []);
 });
 
+await test("share card stays readable inside the 390px phone dialog and exports matching PNG and SVG", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+  const dashboardHeadline = (await page.getByRole("heading", { level: 1 }).innerText()).replace(/\s+/g, " ").trim();
+
+  const cardResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/card.svg");
+  await page.getByRole("button", { name: "Share card", exact: true }).click();
+  const response = await cardResponse;
+  assert.equal(response.status(), 200);
+  const svg = await response.text();
+  const svgText = svg
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  assert.ok(svgText.includes("CapShock Live"));
+  assert.ok(svgText.includes(dashboardHeadline), svgText);
+  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89|matt|johnston/i);
+  assert.doesNotMatch(svgText, /https?:\/\//i);
+
+  const img = page.locator("#share img");
+  await img.waitFor();
+  const preview = await img.evaluate(async (el) => {
+    await el.decode();
+    const box = el.getBoundingClientRect();
+    return {
+      complete: el.complete,
+      naturalWidth: el.naturalWidth,
+      naturalHeight: el.naturalHeight,
+      renderedWidth: box.width,
+      renderedHeight: box.height,
+      src: el.getAttribute("src"),
+      dialogRight: el.closest("dialog").getBoundingClientRect().right,
+      noOverflow: document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+  assert.equal(preview.complete, true);
+  assert.equal(preview.noOverflow, true);
+  assert.ok(preview.dialogRight <= 390, `dialog overflowed 390px: ${preview.dialogRight}`);
+  assert.ok(preview.renderedWidth >= 320 && preview.renderedWidth <= 390);
+  await checkAccessibility(page);
+
+  // Measure actual rendered CSS font sizes and geometry at the exact 390px dialog display width.
+  const measurePage = await page.context().newPage();
+  t.after(() => measurePage.close());
+  const scale = preview.renderedWidth / preview.naturalWidth;
+  await measurePage.setViewportSize({
+    width: Math.ceil(preview.renderedWidth),
+    height: Math.ceil(preview.renderedHeight),
+  });
+  await measurePage.setContent(
+    `<!doctype html><style>body{margin:0}svg{display:block;width:${preview.renderedWidth}px;height:${preview.renderedHeight}px}</style>${svg}`,
+  );
+  const measured = await measurePage.evaluate(
+    ({ width, height, ratio }) => {
+      const texts = [...document.querySelectorAll("svg > g text")].map((el) => {
+        const rect = el.getBoundingClientRect();
+        const text = el.textContent.replace(/\s+/g, " ").trim();
+        const sizes = [
+          parseFloat(getComputedStyle(el).fontSize),
+          ...[...el.querySelectorAll("tspan")].map((span) => parseFloat(getComputedStyle(span).fontSize)),
+        ];
+        return {
+          text,
+          minRenderedPx: Math.min(...sizes) * ratio,
+          maxRenderedPx: Math.max(...sizes) * ratio,
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+        };
+      });
+      const clipped = texts.filter(
+        (b) => b.left < -0.5 || b.top < -0.5 || b.right > width + 0.5 || b.bottom > height + 0.5,
+      );
+      const overlaps = [];
+      for (let i = 0; i < texts.length; i++) {
+        for (let j = i + 1; j < texts.length; j++) {
+          const a = texts[i];
+          const b = texts[j];
+          if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+            overlaps.push([a.text.slice(0, 40), b.text.slice(0, 40)]);
+          }
+        }
+      }
+      const find = (pattern) => texts.find((item) => pattern.test(item.text));
+      const brand = find(/^CapShock Live$/);
+      return {
+        clipped,
+        overlaps,
+        minRenderedPx: Math.min(...texts.map((item) => item.minRenderedPx)),
+        brandPx: brand?.maxRenderedPx ?? 0,
+        brandBoxHeight: brand ? brand.bottom - brand.top : 0,
+        headlinePx: find(/GB wholesale electricity price/)?.maxRenderedPx ?? 0,
+        caveatPx: find(/Wholesale is not the household rate/)?.minRenderedPx ?? 0,
+        pricePx: find(/^7\.23\s*p\/kWh/)?.maxRenderedPx ?? 0,
+        windPx: find(/2\.8 GW/)?.maxRenderedPx ?? 0,
+      };
+    },
+    { width: preview.renderedWidth, height: preview.renderedHeight, ratio: scale },
+  );
+  assert.deepEqual(measured.clipped, []);
+  assert.deepEqual(measured.overlaps, []);
+  assert.ok(measured.brandPx >= 15, `brand too small on 390px phone: ${measured.brandPx.toFixed(1)}px`);
+  assert.ok(
+    measured.brandBoxHeight >= 15,
+    `brand box too small on 390px phone: ${measured.brandBoxHeight.toFixed(1)}px`,
+  );
+  assert.ok(measured.headlinePx >= 13, `headline too small on 390px phone: ${measured.headlinePx.toFixed(1)}px`);
+  assert.ok(measured.caveatPx >= 10, `caveat too small on 390px phone: ${measured.caveatPx.toFixed(1)}px`);
+  assert.ok(measured.pricePx >= 28, `price too small on 390px phone: ${measured.pricePx.toFixed(1)}px`);
+  assert.ok(measured.windPx >= 13, `metric value too small on 390px phone: ${measured.windPx.toFixed(1)}px`);
+  assert.ok(
+    measured.minRenderedPx >= 10,
+    `smallest card text too small on 390px phone: ${measured.minRenderedPx.toFixed(1)}px`,
+  );
+
+  const previewUrl = new URL(preview.src, "https://capshock.live");
+  previewUrl.searchParams.delete("at");
+  const svgHref = new URL(await page.locator("#share .svg-link a").getAttribute("href"), "https://capshock.live");
+  assert.equal(svgHref.pathname + svgHref.search, previewUrl.pathname + previewUrl.search);
+
+  await page.getByRole("button", { name: "Copy image", exact: true }).click();
+  await page.getByText(/Copied the PNG/).waitFor();
+  const copied = await page.evaluate(async () => {
+    const blob = await (await navigator.clipboard.read())[0].getType("image/png");
+    const view = new DataView(await blob.arrayBuffer());
+    return {
+      signature: [...new Uint8Array(view.buffer, 0, 8)],
+      width: view.getUint32(16),
+      height: view.getUint32(20),
+    };
+  });
+  assert.deepEqual(copied.signature, [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.ok(copied.width >= 1000, `copied PNG should stay high resolution: ${copied.width}x${copied.height}`);
+  assert.ok(
+    Math.abs(copied.width / copied.height - preview.naturalWidth / preview.naturalHeight) < 0.01,
+    `copied PNG aspect ratio ${copied.width}x${copied.height} does not match preview ${preview.naturalWidth}x${preview.naturalHeight}`,
+  );
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download PNG", exact: true }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "capshock.png");
+
+  // Rotating to landscape switches to the 1200x675 widescreen card and rotating back restores the phone layout.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForFunction(() => document.querySelector("#share img").naturalWidth === 1200);
+  assert.equal(await page.locator("#share .svg-link a").getAttribute("href"), "/api/card.svg");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => document.querySelector("#share img").naturalWidth < 1000);
+  assert.deepEqual(errors, []);
+});
+
 await test("keyboard, mobile lookup, refresh recovery and share card", async (t) => {
   const { page, errors, network } = await dashboard(t);
   await page.goto("https://capshock.live/");
