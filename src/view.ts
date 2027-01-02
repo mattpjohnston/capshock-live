@@ -166,13 +166,13 @@ function tools(live: boolean, below: number | null | undefined, range: HistoryRa
     ) +
     dialog(
       "alerts",
-      pro ? "CapShock Pro" : "Join the alert waitlist",
+      pro ? "CapShock Pro" : "Join the negative price alert waitlist",
       pro
         ? `<p>${live ? "Pro access is active." : "Test access only."} Keep this page open to see price alerts. Use Export to download the full archive.</p>
       <form id="watch" method="post"><label>Alert below (p/kWh)<input type="number" required step="0.001" min="-10000" max="10000" name="below" value="${below ?? 0}"></label><p>Use zero for negative prices.</p>
       <div class="buttons"><button type="submit">Save alert</button><button type="submit" value="off" formnovalidate>Turn off</button></div>
       <p role="status">${below === null ? "Alerts are off." : "Alert set below " + below + " p/kWh."}</p></form>`
-        : `<p>We'll email you when free negative price alerts launch.</p><form id="signup" method="post"><label>Email address<input pattern="${emailPattern.source}" name="email" type="email" placeholder="you@example.com" required autocomplete="email" autofocus></label><button class="primary">Join waitlist</button><p id="signup-status" role="status"></p></form>
+        : `<p>We'll email you when free negative price alerts launch.</p><form id="signup" method="post"><label>Email address<input pattern="${emailPattern.source}" name="email" type="email" placeholder="you@example.com" required autocomplete="email" autofocus></label><button class="primary">Join negative price alert waitlist</button><p id="signup-status" role="status"></p></form>
     <h3>CapShock Pro</h3><p>Set a price alert on this page and download all archived settlements in CSV or JSON. Alerts run while the dashboard is open.</p>${live ? "" : "<p>Test checkout only. No live billing or Pro access.</p>"}<div class="buttons"><button data-plan="monthly">£7/month</button><button data-plan="yearly">£19/year Early Pass</button></div><p role="status" id="checkout"></p>`,
     ) +
     dialog(
@@ -217,7 +217,7 @@ export function page(
       : {
           dashboard: {
             headline: headline(s),
-            actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Join alert waitlist" : "Price alerts"}</button>`,
+            actions: `${shareButtons}<button class="primary" data-open="alerts">${threshold === undefined ? "Negative price alerts" : "Price alerts"}</button>`,
           },
         },
   );

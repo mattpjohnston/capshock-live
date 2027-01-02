@@ -170,7 +170,10 @@ await test("the farm table sums Clyde across both ID systems and names previousl
     "Kilbraur",
     "Millennium",
   ]);
-  assert.equal(await table.getByRole("row", { name: /Clyde/ }).getByRole("cell").innerText(), "270 MW");
+  assert.deepEqual(await table.getByRole("row", { name: /Clyde/ }).getByRole("cell").allTextContents(), [
+    "Scotland",
+    "270 MW",
+  ]);
 });
 
 const london = {
@@ -365,7 +368,7 @@ await test("the first screen explains wholesale against the cap, with one retail
   const text = await page.getByRole("main").innerText();
   assert.match(text, /Wholesale only/);
   assert.equal(text.match(/32\.69\s*p\/kWh/g)?.length, 1);
-  assert.equal(await page.getByRole("button", { name: /waitlist/i }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Negative price alerts", exact: true }).count(), 1);
 });
 
 await test("wind power and wholesale value fit beside the chart and precede the fuel mix on phones", async (t) => {
@@ -400,13 +403,66 @@ await test("wind farm rankings include every unit before selecting the largest r
     "Viking",
     "Triton Knoll",
   ]);
-  assert.deepEqual(await farms.getByRole("cell").allTextContents(), [
-    "1,005 MW",
-    "700 MW",
-    "660 MW",
-    "235 MW",
-    "120 MW",
-  ]);
+  assert.deepEqual(
+    await farms
+      .locator("tbody tr")
+      .evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent.trim()))),
+    [
+      ["Seagreen", "Offshore", "1,005 MW"],
+      ["Moray East", "Offshore", "700 MW"],
+      ["Moray West", "Offshore", "660 MW"],
+      ["Viking", "Scotland", "235 MW"],
+      ["Triton Knoll", "Offshore", "120 MW"],
+    ],
+  );
+});
+
+await test("visitor copy fixes: farm locations and reason, mobile postcode result in view, and waitlist names its alerts", async (t) => {
+  const { page, errors } = await dashboard(t, {}, { ...windyHalfHour(), SW1A: london });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://capshock.live/");
+  await page.evaluate(() => document.fonts.ready);
+
+  const farms = page.locator("#farms");
+  assert.match(
+    await farms.innerText(),
+    /Ranked by average reduction from accepted system constraint instructions over the half hour\./,
+  );
+  const table = farms.getByRole("table", { name: /Largest wind farm/ });
+  assert.equal(await table.getByRole("columnheader", { name: "Location", exact: true }).count(), 1);
+  assert.deepEqual(
+    await table
+      .locator("tbody tr")
+      .evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent.trim()))),
+    [
+      ["Seagreen", "Offshore", "1,005 MW"],
+      ["Moray East", "Offshore", "700 MW"],
+      ["Moray West", "Offshore", "660 MW"],
+      ["Viking", "Scotland", "235 MW"],
+      ["Triton Knoll", "Offshore", "120 MW"],
+    ],
+  );
+
+  const waitlist = page.getByRole("button", { name: "Negative price alerts", exact: true });
+  assert.ok(await waitlist.isVisible());
+  await waitlist.click();
+  const dialog = page.getByRole("dialog", { name: "Join the negative price alert waitlist" });
+  assert.ok(await dialog.isVisible());
+  assert.ok(await dialog.getByRole("button", { name: "Join negative price alert waitlist", exact: true }).isVisible());
+  await page.keyboard.press("Escape");
+
+  const postcode = page.getByLabel(/Enter your GB postcode/);
+  await postcode.scrollIntoViewIfNeeded();
+  await postcode.fill("SW1A 1AA");
+  await page.getByRole("button", { name: "Look up postcode" }).click();
+  const heading = page.getByRole("heading", { name: "SW1A London" });
+  await heading.waitFor();
+  const title = await heading.boundingBox();
+  const operator = await page.getByText("UK Power Networks", { exact: true }).boundingBox();
+  assert.ok(title && operator);
+  assert.ok(title.y >= 0 && title.y < 844 / 2, `postcode result heading should scroll into view, y=${title.y}`);
+  assert.ok(operator.y > title.y && operator.y + operator.height <= 844, "postcode result details should be on screen");
+  assert.deepEqual(errors, []);
 });
 
 await test("postcode results link to the matching guide and back to the lookup", async (t) => {
@@ -686,17 +742,17 @@ await test("keyboard, mobile lookup, refresh recovery and share card", async (t)
     await page.keyboard.press("Escape");
   }
   await page.setViewportSize({ width: 1280, height: 720 });
-  const alerts = button("Join alert waitlist");
+  const alerts = button("Negative price alerts");
   await alerts.press("Enter");
   await checkAccessibility(page);
   const email = page.getByLabel("Email address");
   assert.ok(await email.evaluate((el) => el === document.activeElement));
   await email.fill("a".repeat(190) + "@example.org");
-  await button("Join waitlist").click();
+  await button("Join negative price alert waitlist").click();
   await page.getByText(/64 characters/).waitFor();
   assert.equal(await email.getAttribute("aria-invalid"), "true");
   await email.fill("reader@example.org");
-  await button("Join waitlist").click();
+  await button("Join negative price alert waitlist").click();
   await page.getByText(/couldn't save/).waitFor();
   assert.equal(await email.inputValue(), "reader@example.org");
   await button("£7/month").click();
@@ -916,7 +972,7 @@ await test("the public guides work through ordinary links with no script bundle,
     }
   }
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByText("Home").click();
-  await page.getByRole("button", { name: "Join alert waitlist" }).waitFor();
+  await page.getByRole("button", { name: "Negative price alerts" }).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -975,9 +1031,9 @@ await test("alert waitlist signup, pricing, Stripe test-mode checkout to Pro ret
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("https://capshock.live/");
-  await page.getByRole("button", { name: "Join alert waitlist", exact: true }).click();
+  await page.getByRole("button", { name: "Negative price alerts", exact: true }).click();
   await page.getByLabel("Email address").fill("reader@example.org");
-  await page.getByRole("button", { name: "Join waitlist", exact: true }).click();
+  await page.getByRole("button", { name: "Join negative price alert waitlist", exact: true }).click();
   await page.getByText(/on the list/i).waitFor();
   const saved = db.prepare("SELECT email FROM alert_signups WHERE email = ?").bind("reader@example.org").first();
   assert.equal(saved?.email, "reader@example.org");
@@ -1013,7 +1069,7 @@ await test("iPhone controls stay at least 16px on the dashboard and in every dia
     for (const action of [
       null,
       "Export",
-      "Join alert waitlist",
+      "Negative price alerts",
       "Share card",
       "About the price cap",
       "View technical log",

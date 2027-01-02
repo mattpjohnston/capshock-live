@@ -45,8 +45,9 @@ await test("the Worker joins mixed BOALF, PN and register IDs, separating unassi
   assert.equal(turnDown.windMwh, 110);
   for (const path of ["/gb-wind-curtailment-live", "/"]) {
     const html = await (await get(path)).text();
-    assert.match(html, /<th scope="row">Clyde<\/th><td><data>90<small> MW/);
-    assert.match(html, /<th scope="row">Goole Fields<\/th><td><data>10<small> MW/);
+    assert.match(html, /<th scope="row">Clyde<\/th><td class="place">Scotland<\/td><td><data>90<small> MW/);
+    assert.match(html, /<th scope="row">Goole Fields<\/th><td class="place">England<\/td><td><data>10<small> MW/);
+    assert.match(html, /Ranked by average reduction from accepted system constraint instructions over the half hour\./);
     assert.match(html, /120 MW of wind could not be assigned to a farm/);
     assert.doesNotMatch(html, /<th scope="row">(?:UNKNW|EDF|Clyde )/);
   }

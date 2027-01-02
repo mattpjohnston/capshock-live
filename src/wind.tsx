@@ -91,17 +91,22 @@ export function WindFarms({ s }: { s: Snapshot }) {
                 </time>
               </span>
             </div>
+            <p class="source">
+              Ranked by average reduction from accepted system constraint instructions over the half hour.
+            </p>
           </caption>
           <thead>
             <tr>
               <th scope="col">Named wind farm</th>
+              <th scope="col">Location</th>
               <th scope="col">Average reduction</th>
             </tr>
           </thead>
           <tbody>
-            {largest.map(({ name, mw }) => (
+            {largest.map(({ name, region, mw }) => (
               <tr>
                 <th scope="row">{name}</th>
+                <td class="place">{region ?? "—"}</td>
                 <td>
                   <data>
                     {mw < 1 ? "<1" : whole(mw)}

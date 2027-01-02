@@ -167,7 +167,7 @@ function registerName(unit: string, name: string | null) {
 }
 
 export function rankWindFarms(units: ReturnType<typeof heldEnergy>["units"]) {
-  const farms = new Map<string, { name: string; mw: number }>();
+  const farms = new Map<string, { name: string; region: string | null; mw: number }>();
   let unassigned = 0;
   for (const unit of units) {
     if (unit.fuel !== "WIND") continue;
@@ -176,10 +176,13 @@ export function rankWindFarms(units: ReturnType<typeof heldEnergy>["units"]) {
       unassigned += unit.averageMw;
       continue;
     }
+    const region = windUnit(unit.unit)?.region ?? null;
     const key = name.toLowerCase();
     const farm = farms.get(key);
-    if (farm) farm.mw += unit.averageMw;
-    else farms.set(key, { name, mw: unit.averageMw });
+    if (farm) {
+      farm.mw += unit.averageMw;
+      farm.region ??= region;
+    } else farms.set(key, { name, region, mw: unit.averageMw });
   }
   return { largest: [...farms.values()].toSorted((a, b) => b.mw - a.mw).slice(0, 5), unassigned };
 }

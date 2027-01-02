@@ -87,7 +87,7 @@ await test("Clyde North, Central and South count once each without absorbing Cla
     ["CLDNW-1", "CLDCW-1", "CLDSW-1", "CLDRW-1"],
   );
   assert.deepEqual(rankWindFarms(result.units).largest, [
-    { name: "Clyde", mw: 60 },
-    { name: "Clashindarroch", mw: 20 },
+    { name: "Clyde", region: "Scotland", mw: 60 },
+    { name: "Clashindarroch", region: "Scotland", mw: 20 },
   ]);
 });
