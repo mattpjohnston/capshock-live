@@ -957,17 +957,20 @@ await test("share card stays readable inside the 390px phone dialog and exports 
   assert.deepEqual(errors, []);
 });
 
-await test("share dialog keeps actions visible without scrolling on short phones and mid-width viewports", async (t) => {
+await test("share dialog keeps actions and copy confirmation visible without scrolling on short, landscape and mid-width viewports", async (t) => {
   const { page, errors } = await dashboard(t, {}, windyHalfHour());
   const cases = [
-    { width: 390, height: 664, minBrandPx: 14, minHeadlinePx: 12 },
+    { width: 390, height: 664, minBrandPx: 14, minHeadlinePx: 12, checkCopyPayload: true, checkA11y: true },
     { width: 375, height: 667, minBrandPx: 14, minHeadlinePx: 12 },
     { width: 375, height: 553, minBrandPx: 11, minHeadlinePx: 9.5 },
     { width: 360, height: 640, minBrandPx: 13.5, minHeadlinePx: 11.5 },
+    { width: 390, height: 844, minBrandPx: 15, minHeadlinePx: 13 },
     { width: 540, height: 720, minBrandPx: 15, minHeadlinePx: 13 },
     { width: 640, height: 844, minBrandPx: 15, minHeadlinePx: 13 },
+    { width: 844, height: 390, minBrandPx: 16, minHeadlinePx: 11.5, checkCopyPayload: true, checkA11y: true },
+    { width: 1280, height: 800, minBrandPx: 17, minHeadlinePx: 12 },
   ];
-  for (const { width, height, minBrandPx, minHeadlinePx } of cases) {
+  for (const { width, height, minBrandPx, minHeadlinePx, checkCopyPayload, checkA11y } of cases) {
     await page.setViewportSize({ width, height });
     await page.goto("https://capshock.live/");
     await page.evaluate(() => document.fonts.ready);
@@ -976,57 +979,109 @@ await test("share dialog keeps actions visible without scrolling on short phones
     const svgMarkup = await (await cardResponse).text();
     const img = page.locator("#share img");
     await img.waitFor();
-    const result = await img.evaluate(async (el, markup) => {
-      await el.decode();
-      const dialog = el.closest("dialog");
-      const dialogBox = dialog.getBoundingClientRect();
-      const imgBox = el.getBoundingClientRect();
-      const copy = dialog.querySelector("#copy").getBoundingClientRect();
-      const png = dialog.querySelector("#png").getBoundingClientRect();
-      const svgLink = dialog.querySelector(".svg-link a").getBoundingClientRect();
-      const scale = imgBox.width / el.naturalWidth;
-      const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
-      const texts = [...doc.querySelectorAll("text")];
-      const sizeOf = (pattern) =>
-        Number(texts.find((node) => pattern.test(node.textContent ?? ""))?.getAttribute("font-size") ?? 0);
-      return {
-        scrollHeight: dialog.scrollHeight,
-        clientHeight: dialog.clientHeight,
-        dialogTop: dialogBox.top,
-        dialogBottom: dialogBox.bottom,
-        dialogRight: dialogBox.right,
-        noOverflow: document.documentElement.scrollWidth <= innerWidth,
-        imgRatioDiff: Math.abs(imgBox.width / imgBox.height - el.naturalWidth / el.naturalHeight),
-        brandPx: sizeOf(/^CapShock Live$/) * scale,
-        headlinePx: sizeOf(/GB wholesale electricity price/) * scale,
-        controls: [
-          ["Copy image", copy.top, copy.bottom],
-          ["Download PNG", png.top, png.bottom],
-          ["Download SVG", svgLink.top, svgLink.bottom],
-        ],
-      };
-    }, svgMarkup);
-    const label = `${width}x${height}`;
-    assert.equal(result.noOverflow, true, `${label}: horizontal page overflow`);
-    assert.ok(result.dialogRight <= width + 0.5, `${label}: dialog right ${result.dialogRight} > ${width}`);
-    assert.ok(
-      result.scrollHeight <= result.clientHeight + 1,
-      `${label}: dialog scrolls (${result.scrollHeight} > ${result.clientHeight})`,
-    );
-    assert.ok(result.imgRatioDiff < 0.01, `${label}: image aspect ratio distorted (${result.imgRatioDiff})`);
-    for (const [name, top, bottom] of result.controls) {
-      assert.ok(top >= result.dialogTop - 0.5, `${label}: ${name} above dialog (${top} < ${result.dialogTop})`);
+    const measure = () =>
+      img.evaluate(async (el, markup) => {
+        await el.decode();
+        const dialog = el.closest("dialog");
+        const dialogBox = dialog.getBoundingClientRect();
+        const imgBox = el.getBoundingClientRect();
+        const copy = dialog.querySelector("#copy").getBoundingClientRect();
+        const png = dialog.querySelector("#png").getBoundingClientRect();
+        const svgLink = dialog.querySelector(".svg-link a").getBoundingClientRect();
+        const status = dialog.querySelector("[role=status]");
+        const statusBox = status.getBoundingClientRect();
+        const scale = imgBox.width / el.naturalWidth;
+        const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+        const texts = [...doc.querySelectorAll("text")];
+        const sizeOf = (pattern) =>
+          Number(texts.find((node) => pattern.test(node.textContent ?? ""))?.getAttribute("font-size") ?? 0);
+        return {
+          scrollHeight: dialog.scrollHeight,
+          clientHeight: dialog.clientHeight,
+          scrollWidth: dialog.scrollWidth,
+          clientWidth: dialog.clientWidth,
+          dialogTop: dialogBox.top,
+          dialogBottom: dialogBox.bottom,
+          dialogRight: dialogBox.right,
+          noOverflow: document.documentElement.scrollWidth <= innerWidth,
+          imgRatioDiff: Math.abs(imgBox.width / imgBox.height - el.naturalWidth / el.naturalHeight),
+          brandPx: sizeOf(/^CapShock Live$/) * scale,
+          headlinePx: sizeOf(/GB wholesale electricity price/) * scale,
+          controls: [
+            ["Copy image", copy.top, copy.bottom],
+            ["Download PNG", png.top, png.bottom],
+            ["Download SVG", svgLink.top, svgLink.bottom],
+          ],
+          statusText: status.textContent ?? "",
+          statusTop: statusBox.top,
+          statusBottom: statusBox.bottom,
+          statusHeight: statusBox.height,
+        };
+      }, svgMarkup);
+
+    const assertFits = (result, phase) => {
+      const label = `${width}x${height} (${phase})`;
+      assert.equal(result.noOverflow, true, `${label}: horizontal page overflow`);
+      assert.ok(result.dialogRight <= width + 0.5, `${label}: dialog right ${result.dialogRight} > ${width}`);
       assert.ok(
-        bottom <= result.dialogBottom + 0.5,
-        `${label}: ${name} below visible dialog (${bottom} > ${result.dialogBottom})`,
+        result.scrollWidth <= result.clientWidth + 1,
+        `${label}: dialog scrolls horizontally (${result.scrollWidth} > ${result.clientWidth})`,
       );
-      assert.ok(bottom <= height + 0.5, `${label}: ${name} below viewport (${bottom} > ${height})`);
-    }
-    assert.ok(result.brandPx >= minBrandPx, `${label}: brand ${result.brandPx.toFixed(1)}px < ${minBrandPx}px`);
+      assert.ok(
+        result.scrollHeight <= result.clientHeight + 1,
+        `${label}: dialog scrolls (${result.scrollHeight} > ${result.clientHeight})`,
+      );
+      assert.ok(result.imgRatioDiff < 0.01, `${label}: image aspect ratio distorted (${result.imgRatioDiff})`);
+      for (const [name, top, bottom] of result.controls) {
+        assert.ok(top >= result.dialogTop - 0.5, `${label}: ${name} above dialog (${top} < ${result.dialogTop})`);
+        assert.ok(
+          bottom <= result.dialogBottom + 0.5,
+          `${label}: ${name} below visible dialog (${bottom} > ${result.dialogBottom})`,
+        );
+        assert.ok(bottom <= height + 0.5, `${label}: ${name} below viewport (${bottom} > ${height})`);
+      }
+      assert.ok(result.brandPx >= minBrandPx, `${label}: brand ${result.brandPx.toFixed(1)}px < ${minBrandPx}px`);
+      assert.ok(
+        result.headlinePx >= minHeadlinePx,
+        `${label}: headline ${result.headlinePx.toFixed(1)}px < ${minHeadlinePx}px`,
+      );
+    };
+
+    const beforeCopy = await measure();
+    assertFits(beforeCopy, "before copy");
+
+    await page.getByRole("button", { name: "Copy image", exact: true }).click();
+    await page.getByText(/Copied the PNG to your clipboard\./).waitFor();
+
+    const afterCopy = await measure();
+    assertFits(afterCopy, "after copy");
+    const label = `${width}x${height} (after copy)`;
+    assert.match(afterCopy.statusText, /Copied the PNG to your clipboard\./, label);
+    assert.ok(afterCopy.statusHeight > 0, `${label}: confirmation status has zero height`);
     assert.ok(
-      result.headlinePx >= minHeadlinePx,
-      `${label}: headline ${result.headlinePx.toFixed(1)}px < ${minHeadlinePx}px`,
+      afterCopy.statusTop >= afterCopy.dialogTop - 0.5,
+      `${label}: confirmation above dialog (${afterCopy.statusTop} < ${afterCopy.dialogTop})`,
     );
+    assert.ok(
+      afterCopy.statusBottom <= afterCopy.dialogBottom + 0.5,
+      `${label}: confirmation below visible dialog (${afterCopy.statusBottom} > ${afterCopy.dialogBottom})`,
+    );
+    assert.ok(
+      afterCopy.statusBottom <= height + 0.5,
+      `${label}: confirmation below viewport (${afterCopy.statusBottom} > ${height})`,
+    );
+    assert.ok(
+      Math.abs(afterCopy.controls[0][1] - beforeCopy.controls[0][1]) <= 1,
+      `${label}: Copy image shifted vertically (${beforeCopy.controls[0][1]} -> ${afterCopy.controls[0][1]})`,
+    );
+    if (checkCopyPayload) {
+      const sig = await page.evaluate(async () => {
+        const blob = await (await navigator.clipboard.read())[0].getType("image/png");
+        return [...new Uint8Array(await blob.arrayBuffer(), 0, 8)];
+      });
+      assert.deepEqual(sig, [137, 80, 78, 71, 13, 10, 26, 10], label);
+    }
+    if (checkA11y) await checkAccessibility(page);
   }
   assert.deepEqual(errors, []);
 });
