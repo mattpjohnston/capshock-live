@@ -26,11 +26,13 @@ export type SettlementInput = Record<ValueColumn, number | null> & {
   settlement_date: string;
   settlement_period: number;
 };
-export type SettlementPoint = SettlementInput & {
+export type ExportPoint = SettlementInput & {
   curtailment_gbp: number | null;
   source: string;
   updated_at: string;
-  recorded_at: string;
+};
+export type SettlementPoint = ExportPoint & {
+  recorded_at: string | null;
 };
 
 const fields = ["start_time", "settlement_date", "settlement_period", ...values] as const;
@@ -71,21 +73,14 @@ export async function storeSettlements(db: D1Database, records: SettlementInput[
 type RecordedRow = { start_time: string; recorded_at: string };
 export async function recordedTimes(db: D1Database, starts: string[]) {
   if (!starts.length) return new Map<string, string>();
-  const query = (time: string) =>
-    `SELECT start_time, ${time} AS recorded_at
-     FROM settlement_periods
-     WHERE price_gbp_mwh IS NOT NULL AND start_time IN (${starts.map(() => "?").join(", ")})`;
-  const read = (time: string) =>
-    db
-      .prepare(query(time))
-      .bind(...starts)
-      .all<RecordedRow>();
-  let result: Awaited<ReturnType<typeof read>>;
-  try {
-    result = await read("coalesce(first_recorded_at, updated_at)");
-  } catch {
-    result = await read("updated_at");
-  }
+  const result = await db
+    .prepare(
+      `SELECT start_time, coalesce(first_recorded_at, updated_at) AS recorded_at
+       FROM settlement_periods
+       WHERE price_gbp_mwh IS NOT NULL AND start_time IN (${starts.map(() => "?").join(", ")})`,
+    )
+    .bind(...starts)
+    .all<RecordedRow>();
   if (!result.success) throw new Error("Settlement archive read failed.");
   return new Map(result.results.map((row) => [row.start_time, recordedTime(row.recorded_at)]));
 }
@@ -97,13 +92,17 @@ export async function history(db: D1Database, range: HistoryRange, now: number) 
   const from = to - expected * halfHour;
   const result = await db
     .prepare(
-      `SELECT ${columns.join(", ")}, coalesce(first_recorded_at, updated_at) AS recorded_at
+      `SELECT ${columns.join(", ")},
+        CASE WHEN price_gbp_mwh IS NOT NULL THEN coalesce(first_recorded_at, updated_at) ELSE NULL END AS recorded_at
        FROM settlement_periods WHERE start_time >= ? AND start_time < ? ORDER BY start_time LIMIT ?`,
     )
     .bind(iso(from), iso(to), expected)
     .all<SettlementPoint>();
   if (!result.success) throw new Error("Settlement archive read failed.");
-  const points = result.results.map((row) => ({ ...row, recorded_at: recordedTime(row.recorded_at) }));
+  const points = result.results.map((row) => ({
+    ...row,
+    recorded_at: row.recorded_at === null ? null : recordedTime(row.recorded_at),
+  }));
   return {
     range,
     points,

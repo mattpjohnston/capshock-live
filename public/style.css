@@ -1380,6 +1380,36 @@ footer [aria-current] {
   }
 }
 
+.feedback {
+  display: block;
+}
+.feedback section {
+  max-width: 44rem;
+}
+.feedback form {
+  display: grid;
+  gap: var(--space-04);
+  margin-top: var(--space-06);
+  max-width: 44rem;
+}
+.feedback label {
+  color: var(--sub);
+}
+.feedback textarea {
+  min-height: 12em;
+  line-height: 1.5;
+  resize: vertical;
+}
+.feedback button {
+  justify-self: start;
+}
+#feedback-status {
+  margin-top: var(--space-05);
+  color: var(--ink);
+}
+#feedback-status[role="alert"] {
+  color: var(--amber);
+}
 .matrix-help {
   display: none;
 }

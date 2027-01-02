@@ -56,8 +56,8 @@ export const llms = [
 
 // The guides and Q1 tables first appeared on 28 December. A failed feed
 // supplies no new evidence of a change, even when the snapshot is fresh.
-function latest(...times: (string | undefined)[]) {
-  return iso(Math.max(Date.parse("2026-12-28"), ...times.filter((value) => value !== undefined).map(Date.parse)));
+function latest(...times: (string | null | undefined)[]) {
+  return iso(Math.max(Date.parse("2026-12-28"), ...times.filter((value) => value != null).map(Date.parse)));
 }
 
 export function pageModified(page: Guide | typeof home, s: Snapshot, archive: Archive | null = null) {
@@ -75,7 +75,7 @@ export function pageModified(page: Guide | typeof home, s: Snapshot, archive: Ar
   const marketTime = latest(s.rollingPrices.at(-1)?.recordedAt, s.fuel?.time, s.carbon?.time);
   if (page.path === market.path) return marketTime;
   const archivedPrice = archive?.points.findLast((row) => row.price_gbp_mwh !== null);
-  const archivedTime = archivedPrice && recordedTime(archivedPrice.recorded_at);
+  const archivedTime = archivedPrice?.recorded_at ? recordedTime(archivedPrice.recorded_at) : undefined;
   return latest(marketTime, archivedTime, windEnd, s.constraints?.[0]?.time);
 }
 

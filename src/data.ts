@@ -73,7 +73,7 @@ function market(value: unknown, now: number) {
       gbpMwh: number;
       penceKwh: number;
       volumeMwh: number;
-      recordedAt: string;
+      recordedAt: string | null;
     }
   >();
   for (const row of rows(value)) {
@@ -103,7 +103,7 @@ function market(value: unknown, now: number) {
       gbpMwh: price,
       penceKwh: Number((price / 10).toFixed(3)),
       volumeMwh: volume,
-      recordedAt: iso(now),
+      recordedAt: null,
     });
   }
   return [...prices.values()].toSorted((a, b) => a.start.localeCompare(b.start));
@@ -473,7 +473,7 @@ async function collect(now: number, ctx?: ExecutionContext, db?: D1Database) {
       db,
       settlements.map((quote) => quote.start),
     ).catch(() => new Map<string, string>());
-    for (const quote of settlements) quote.recordedAt = times.get(quote.start) ?? quote.recordedAt;
+    for (const quote of settlements) quote.recordedAt = times.get(quote.start) ?? null;
   }
   if (ctx && db) {
     ctx.waitUntil(

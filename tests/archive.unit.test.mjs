@@ -24,3 +24,13 @@ await test("page dates and sitemap lastmod use the recorded price time, not the 
     assert.ok(xml.includes(`<loc>${origin}${path}</loc><lastmod>${recorded}</lastmod>`), path);
   assert.doesNotMatch(xml, /<lastmod>2026-12-28T17:00:00Z<\/lastmod>/);
 });
+
+await test("an unarchived quote does not carry the snapshot clock", () => {
+  const unarchived = {
+    ...snapshot,
+    current: { ...snapshot.current, recordedAt: null },
+    rollingPrices: [{ ...snapshot.rollingPrices[0], recordedAt: null }],
+  };
+  assert.equal(pageModified(retail, unarchived), "2026-12-28T00:00:00Z");
+  assert.equal(pageModified(market, unarchived), "2026-12-28T00:00:00Z");
+});

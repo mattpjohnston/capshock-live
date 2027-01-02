@@ -961,7 +961,9 @@ await test("sitemap lastmod and JSON-LD dateModified use the recorded price time
 });
 
 await test("pages, JSON-LD and llms.txt omit the broken support address and show Feedback", async (t) => {
-  const { page } = await dashboard(t);
+  const db = database(t);
+  const env = { ALERTS: db };
+  const { page } = await dashboard(t, env, {}, false);
   for (const path of [
     "/",
     "/embed",
@@ -979,7 +981,7 @@ await test("pages, JSON-LD and llms.txt omit the broken support address and show
     if (path === "/") {
       const feedback = page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true });
       assert.ok(await feedback.isVisible());
-      assert.equal(await feedback.getAttribute("href"), "/#alerts");
+      assert.equal(await feedback.getAttribute("href"), "/feedback");
     }
   }
   const llms = await page.goto("https://capshock.live/llms.txt");
@@ -987,13 +989,33 @@ await test("pages, JSON-LD and llms.txt omit the broken support address and show
   assert.doesNotMatch(await llms.text(), /support@capshock\.live|mailto:/i);
   await page.goto("https://capshock.live/region/london");
   const feedback = page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true });
-  const destination = page.waitForResponse((response) => new URL(response.url()).pathname === "/");
+  const destination = page.waitForResponse((response) => new URL(response.url()).pathname === "/feedback");
   await feedback.click();
   assert.equal((await destination).status(), 200);
-  await page.waitForURL("https://capshock.live/#alerts");
-  const alerts = page.locator("#alerts");
-  await alerts.waitFor({ state: "visible" });
-  assert.ok(await alerts.evaluate((dialog) => dialog.open));
+  await page.waitForURL("https://capshock.live/feedback");
+  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Feedback");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  const message = "The regional table needs a gas standing charge column.";
+  await page.getByLabel("Your message").fill(message);
+  const submitted = page.waitForResponse((response) => new URL(response.url()).pathname === "/feedback");
+  await page.getByRole("button", { name: "Send feedback", exact: true }).click();
+  assert.equal((await submitted).status(), 200);
+  assert.match(await page.getByRole("status").innerText(), /Thanks\. Your feedback has been received\./);
+  assert.equal(db.prepare("SELECT message FROM feedback_messages").first().message, message);
+  const again = page.waitForResponse((response) => new URL(response.url()).pathname === "/feedback");
+  await page.getByRole("contentinfo").getByRole("link", { name: "Feedback", exact: true }).click();
+  assert.equal((await again).status(), 200);
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  assert.equal(await page.getByRole("heading", { level: 1 }).innerText(), "Feedback");
+  assert.ok(await page.getByLabel("Your message").isVisible());
+});
+
+await test("an unrelated hash does not open a dialog", async (t) => {
+  const { page } = await dashboard(t);
+  for (const hash of ["#share", "#exports", "#alerts", "#actions"]) {
+    await page.goto("https://capshock.live/" + hash);
+    assert.equal(await page.locator("dialog[open]").count(), 0, hash);
+  }
 });
 
 await test("the exported iframe fits all licence credits without scrolling on a windy day", async (t) => {

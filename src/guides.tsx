@@ -555,6 +555,40 @@ export function guide(page: Guide, s: Snapshot) {
   );
 }
 
+export function feedbackPage(state: { sent?: boolean; error?: string } = {}) {
+  return documentHtml(
+    {
+      title: "Feedback, CapShock Live",
+      description: "Send feedback about the CapShock Live dashboard, data and guides.",
+      trail: [home, { path: "/feedback", name: "Feedback" }],
+      readings: [],
+    },
+    <main class="feedback">
+      <section>
+        <h1>Feedback</h1>
+        <p>Tell us about a problem with the dashboard, data or guides.</p>
+        {state.sent && (
+          <p id="feedback-status" role="status">
+            Thanks. Your feedback has been received.
+          </p>
+        )}
+        {state.error && (
+          <p id="feedback-status" role="alert">
+            {state.error}
+          </p>
+        )}
+        <form method="post" action="/feedback">
+          <label for="feedback-message">Your message</label>
+          <textarea id="feedback-message" name="message" rows={8} maxlength={4000} required></textarea>
+          <button class="primary" type="submit">
+            Send feedback
+          </button>
+        </form>
+      </section>
+    </main>,
+  );
+}
+
 export function notFound(region: boolean) {
   const title = region ? "Region not found" : "Page not found";
   return documentHtml(

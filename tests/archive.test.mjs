@@ -201,6 +201,7 @@ await test("a row stored before its price does not keep a non-price recorded tim
   const point = async () => (await (await range(db, "24h")).json()).points[0];
   await scheduled(now);
   assert.equal((await point()).price_gbp_mwh, null);
+  assert.equal((await point()).recorded_at, null);
   assert.equal(
     db.prepare("SELECT first_recorded_at FROM settlement_periods WHERE start_time = ?").bind(mid.startTime).first()
       ?.first_recorded_at,

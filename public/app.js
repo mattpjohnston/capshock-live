@@ -91,14 +91,6 @@ document.addEventListener("click", (event) => {
   }
 });
 
-function openHashDialog() {
-  const id = location.hash.slice(1);
-  const dialog = id ? document.getElementById(id) : null;
-  if (dialog?.matches("dialog") && !dialog.open) dialog.showModal();
-}
-window.addEventListener("hashchange", openHashDialog);
-openHashDialog();
-
 select("#copy-code")?.addEventListener("click", async () => {
   const frame = select("#frame");
   const status = select("#copied");
