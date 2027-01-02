@@ -46,7 +46,7 @@ await test("instrument, chromeless embed and share card credit the sources", asy
     if (path === "/embed")
       assert.doesNotMatch(
         body.slice(body.indexOf("<body")),
-        /CapShock|Get alerts|Join alert waitlist|<header|checkout/i,
+        /CapShock|negative price alert|waitlist|<header|checkout/i,
       );
     if (path.endsWith("svg")) {
       assert.match(body, /width="1200" height="675"/);

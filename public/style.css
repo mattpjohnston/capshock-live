@@ -199,7 +199,7 @@ footer div {
 header {
   display: grid;
   grid-template-columns: auto 1fr auto;
-  gap: var(--space-06);
+  gap: var(--space-05);
   align-items: center;
   padding-block: var(--space-05);
   border-bottom: var(--rule);
@@ -225,6 +225,8 @@ nav button:not(.primary):hover {
 }
 nav .primary {
   margin-left: var(--space-03);
+  padding-inline: var(--space-03);
+  max-width: 10.5rem;
 }
 main {
   display: grid;
@@ -623,6 +625,15 @@ td {
   font: var(--regular) var(--caption)/1.5 var(--sans);
   margin-top: 0;
 }
+.reductions caption p.source {
+  display: block;
+  margin-top: var(--space-02);
+}
+.reductions .place {
+  text-align: left;
+  font-family: var(--sans);
+  padding-right: var(--space-04);
+}
 .reductions th:first-child {
   padding-right: var(--space-04);
   overflow-wrap: anywhere;
@@ -721,6 +732,7 @@ input::placeholder {
 #local h3:first-child {
   margin-top: 0;
   font-size: var(--title);
+  scroll-margin-block-start: var(--space-05);
 }
 #local p {
   font-size: var(--caption);
@@ -771,6 +783,12 @@ dialog::backdrop {
 }
 dialog .heading {
   margin-bottom: var(--space-05);
+  flex-wrap: nowrap;
+  align-items: start;
+}
+dialog .heading h2 {
+  min-width: 0;
+  flex: 1;
 }
 .close {
   padding: 0;
@@ -921,7 +939,6 @@ dialog form {
   }
   nav .primary {
     margin: 0;
-    padding-inline: var(--space-04);
   }
   section,
   #farms:not(:empty) {
