@@ -455,14 +455,92 @@ await test("share card labels the price directly and gives wind held back in GW"
   await page.goto("https://capshock.live/api/card.svg");
   const card = page.locator("svg").first();
   const text = await card.textContent();
+  assert.match(text, /CapShock Live/);
+  assert.match(
+    text,
+    /The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
+  );
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
-  assert.ok(await card.getByText(publicOrigin, { exact: true }).isVisible());
+  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);
   assert.doesNotMatch(text, /Grid instructions|in 30 min/);
-  const price = await page.getByText(/7\.23 p\/kWh/).boundingBox();
+  const price = await page.getByText("7.23 p/kWh", { exact: true }).boundingBox();
   const qualifier = await page.getByText("Wholesale only", { exact: true }).boundingBox();
   assert.ok(qualifier.height >= 24 && qualifier.x >= price.x + price.width);
   assert.ok(qualifier.y < price.y + price.height && qualifier.y + qualifier.height > price.y);
+});
+
+await test("share card and modal image show CapShock Live and headline without workers.dev host", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("https://capshock.live/");
+  const dashboardHeadline = (await page.getByRole("heading", { level: 1 }).innerText()).replace(/\s+/g, " ").trim();
+
+  const cardResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/card.svg");
+  await page.getByRole("button", { name: "Share card", exact: true }).click();
+  const response = await cardResponse;
+  assert.equal(response.status(), 200);
+  const svg = await response.text();
+  const modalSvgText = svg
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  assert.ok(modalSvgText.includes("CapShock Live"));
+  assert.ok(modalSvgText.includes(dashboardHeadline), modalSvgText);
+  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i);
+
+  const img = page.locator("#share img");
+  await img.waitFor();
+  const loaded = await img.evaluate(async (el) => {
+    await el.decode();
+    return {
+      complete: el.complete,
+      width: el.naturalWidth,
+      height: el.naturalHeight,
+      src: el.getAttribute("src"),
+    };
+  });
+  assert.deepEqual(loaded, {
+    complete: true,
+    width: 1200,
+    height: 675,
+    src: "/api/card.svg?at=2026-12-28T17%3A45%3A00Z",
+  });
+
+  await page.setViewportSize({ width: 1200, height: 675 });
+  await page.goto("https://capshock.live/api/card.svg");
+  const card = page.locator("svg").first();
+  const renderedText = (await card.textContent()).replace(/\s+/g, " ").trim();
+  assert.ok(renderedText.includes("CapShock Live"));
+  assert.ok(renderedText.includes(dashboardHeadline), renderedText);
+  assert.doesNotMatch(renderedText, /workers\.dev|matthewjohnston89/i);
+
+  const layout = await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll("svg > g text")].map((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        text: el.textContent.trim().slice(0, 40),
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      };
+    });
+    const clipped = boxes.filter((b) => b.left < 0 || b.top < 0 || b.right > 1200 || b.bottom > 675);
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+          overlaps.push([a.text, b.text]);
+        }
+      }
+    }
+    return { clipped, overlaps };
+  });
+  assert.deepEqual(layout, { clipped: [], overlaps: [] });
+  assert.deepEqual(errors, []);
 });
 
 await test("keyboard, mobile lookup, refresh recovery and share card", async (t) => {
