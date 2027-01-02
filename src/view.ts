@@ -231,11 +231,53 @@ export function wholesaleReadings(s: Snapshot) {
       ]
     : [];
 }
+// Keep each reading and comparison on one line.
+function wrap(html: string, max: number) {
+  const words = html
+    .trim()
+    .replace(/<(data|strong)[^>]*>.*?<\/\1>/g, (reading) => reading.replaceAll(/ (?![^<]*>)/g, "\u00a0"))
+    .split(/ (?![^<]*>)/);
+  const lines: string[] = [];
+  for (const word of words) {
+    const line = lines.at(-1);
+    if (line !== undefined && (line + " " + word).replaceAll(/<[^>]+>/g, "").length <= max) {
+      lines[lines.length - 1] = line + " " + word;
+    } else {
+      lines.push(word);
+    }
+  }
+  return lines.map((line) =>
+    line
+      .replaceAll("\u00a0", " ")
+      .replaceAll('<strong class="below">', '<tspan fill="#43e6ac" font-weight="600">')
+      .replaceAll('<strong class="above">', '<tspan fill="#ffc263" font-weight="600">')
+      .replaceAll("</strong>", "</tspan>")
+      .replaceAll(/<\/?(?:data|span)>/g, ""),
+  );
+}
+
+function cardHeadline(s: Snapshot) {
+  const [lead = "", note] = headline(s).split(/<\/?small>/);
+  const lines = wrap(lead, 94);
+  const y = 94 + (lines.length - 1) * 26;
+  const spans = lines.map((line, i) => `<tspan x="70"${i ? ' dy="26"' : ""}>${line}</tspan>`);
+  if (note) spans.push(`<tspan x="70" dy="24" font-size="16" font-weight="400" fill="#b2b7ba">${note}</tspan>`);
+  return {
+    svg: `<text x="70" y="94" font-size="19" font-weight="500">${spans.join(" ")}</text>`,
+    bottom: y + (note ? 29 : 5),
+  };
+}
+
 export function card(s: Snapshot) {
   const wind = windSummary(s);
   const quote = price(s.price);
   const series = priceSeries(s, "24h", null);
   const until = series.start + series.periods * halfHour;
+  const head = cardHeadline(s);
+  const ruleY = head.bottom + 14;
+  const metricsTop = ruleY + 14;
+  const chartTop = metricsTop + 116;
+  const chartHeight = 502 - chartTop;
   const facts = [
     ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", stamp(s.fuel?.time, s)],
     [
@@ -248,21 +290,22 @@ export function card(s: Snapshot) {
   ] as const;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
     <rect width="1200" height="675" fill="#090c11"/><g fill="#f5f6f7" font-family="Instrument Sans,Arial,sans-serif">
-    <g transform="translate(67 39)">${logo}</g><text x="110" y="67" font-size="32" font-weight="bold">CapShock Live</text>
-    <text x="1125" y="66" font-family="Paper Mono,monospace" font-size="22" fill="#b2b7ba" text-anchor="end">${utcDate(s.at)}  ${time(s.at)} UTC</text>
+    <g transform="translate(67 28)">${logo}</g><text x="110" y="57" font-size="32" font-weight="bold">CapShock Live</text>
+    <text x="1125" y="56" font-family="Paper Mono,monospace" font-size="20" fill="#b2b7ba" text-anchor="end">${utcDate(s.at)}  ${time(s.at)} UTC</text>
+    ${head.svg}
+    <line x1="70" y1="${ruleY}" x2="1125" y2="${ruleY}" stroke="#323437"/>
     <g font-family="Paper Mono,monospace">
-    <text x="64" y="160"><tspan font-size="${Math.min(64, Math.floor(300 / quote.length))}" font-weight="500">${quote}<tspan font-size="24" font-weight="400"> p/kWh</tspan></tspan><tspan dx="24" font-size="26" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
-    <text x="70" y="201" font-size="22" fill="#b2b7ba">${s.price === null ? "Price unavailable" : s.price < 0 ? "Negative price" : "GB electricity"}</text>
+    <text x="64" y="${metricsTop + 56}"><tspan font-size="${Math.min(60, Math.floor(300 / quote.length))}" font-weight="500">${quote}<tspan font-size="24" font-weight="400"> p/kWh</tspan></tspan><tspan dx="24" font-size="26" font-weight="600" font-family="Instrument Sans,Arial,sans-serif">Wholesale only</tspan></text>
+    <text x="70" y="${metricsTop + 91}" font-size="20" fill="#b2b7ba">${s.price === null ? "Price unavailable" : s.price < 0 ? "Negative price" : "GB electricity"}</text>
     ${facts
       .map(
         ([label, value, provider, at], i) => `<g transform="translate(${672 + i * 224} 0)" text-anchor="end">
-      <text y="108" font-size="18" font-family="Instrument Sans,Arial,sans-serif">${label}</text>
-      <text y="144" font-size="24" font-weight="500">${value}</text><g font-size="16" fill="#b2b7ba">
-      <text y="173">${provider}</text><text y="197">${at}</text></g></g>`,
+      <text y="${metricsTop + 14}" font-size="17" font-family="Instrument Sans,Arial,sans-serif">${label}</text>
+      <text y="${metricsTop + 44}" font-size="24" font-weight="500">${value}</text><g font-size="15" fill="#b2b7ba">
+      <text y="${metricsTop + 69}">${provider}</text><text y="${metricsTop + 91}">${at}</text></g></g>`,
       )
       .join("")}
-    ${chart(s, true, series)}
-    <text x="600" y="508" font-size="19" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="70" y="508" font-size="18">${stampDate(iso(series.start))}</text><text x="1125" y="508" text-anchor="end" font-size="18">${stampDate(iso(until))}</text></g>
-    <text x="1125" y="592" font-size="22" text-anchor="end">${origin}</text>
-    ${credits.map((c, i) => `<text x="70" y="${562 + i * 30}" font-size="18" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
+    ${chart(s, { y: chartTop, height: chartHeight }, series)}
+    <text x="600" y="532" font-size="18" text-anchor="middle" fill="#b2b7ba">Elexon BMRS    ${s.current ? settlement(s.current.start, s.at) : "Unavailable"}</text><text x="70" y="532" font-size="18">${stampDate(iso(series.start))}</text><text x="1125" y="532" text-anchor="end" font-size="18">${stampDate(iso(until))}</text></g>
+    ${credits.map((c, i) => `<text x="70" y="${576 + i * 28}" font-size="17" fill="#b2b7ba">${c}</text>`).join("")}</g></svg>`;
 }

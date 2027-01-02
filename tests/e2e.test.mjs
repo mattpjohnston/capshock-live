@@ -46,7 +46,12 @@ await test("instrument, chromeless embed and share card credit the sources", asy
         body.slice(body.indexOf("<body")),
         /CapShock|Get alerts|Join alert waitlist|<header|checkout/i,
       );
-    if (path.endsWith("svg")) assert.match(body, /width="1200" height="675"/);
+    if (path.endsWith("svg")) {
+      assert.match(body, /width="1200" height="675"/);
+      assert.match(body, /CapShock Live/);
+      assert.match(body, /78% below/);
+      assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston/i);
+    }
   }
 });
 await test("settlement prices, positive supply and distinct constraint acceptances", async (t) => {

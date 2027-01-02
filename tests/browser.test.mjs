@@ -455,14 +455,143 @@ await test("share card labels the price directly and gives wind held back in GW"
   await page.goto("https://capshock.live/api/card.svg");
   const card = page.locator("svg").first();
   const text = await card.textContent();
+  assert.match(text, /CapShock Live/);
+  assert.match(
+    text,
+    /The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is 7\.23 p\/kWh, 78% below the GB average Direct Debit rate of 32\.69 p\/kWh for Q1 2027\./,
+  );
   assert.match(text, /Wind held back/);
   assert.match(text, /2\.8 GW/);
-  assert.ok(await card.getByText(publicOrigin, { exact: true }).isVisible());
+  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);
   assert.doesNotMatch(text, /Grid instructions|in 30 min/);
-  const price = await page.getByText(/7\.23 p\/kWh/).boundingBox();
+  const price = await page.getByText("7.23 p/kWh", { exact: true }).boundingBox();
   const qualifier = await page.getByText("Wholesale only", { exact: true }).boundingBox();
   assert.ok(qualifier.height >= 24 && qualifier.x >= price.x + price.width);
   assert.ok(qualifier.y < price.y + price.height && qualifier.y + qualifier.height > price.y);
+});
+
+await test("share card and modal image show CapShock Live and headline without workers.dev host", async (t) => {
+  const { page, errors } = await dashboard(t, {}, windyHalfHour());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("https://capshock.live/");
+  const dashboardHeadline = (await page.getByRole("heading", { level: 1 }).innerText()).replace(/\s+/g, " ").trim();
+
+  const cardResponse = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/card.svg");
+  await page.getByRole("button", { name: "Share card", exact: true }).click();
+  const response = await cardResponse;
+  assert.equal(response.status(), 200);
+  const svg = await response.text();
+  const modalSvgText = svg
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  assert.ok(modalSvgText.includes("CapShock Live"));
+  assert.ok(modalSvgText.includes(dashboardHeadline), modalSvgText);
+  assert.doesNotMatch(svg, /workers\.dev|matthewjohnston89/i);
+
+  const img = page.locator("#share img");
+  await img.waitFor();
+  const loaded = await img.evaluate(async (el) => {
+    await el.decode();
+    return {
+      complete: el.complete,
+      width: el.naturalWidth,
+      height: el.naturalHeight,
+      src: el.getAttribute("src"),
+    };
+  });
+  assert.deepEqual(loaded, {
+    complete: true,
+    width: 1200,
+    height: 675,
+    src: "/api/card.svg?at=2026-12-28T17%3A45%3A00Z",
+  });
+
+  await page.setViewportSize({ width: 1200, height: 675 });
+  await page.goto("https://capshock.live/api/card.svg");
+  const card = page.locator("svg").first();
+  const renderedText = (await card.textContent()).replace(/\s+/g, " ").trim();
+  assert.ok(renderedText.includes("CapShock Live"));
+  assert.ok(renderedText.includes(dashboardHeadline), renderedText);
+  assert.doesNotMatch(renderedText, /workers\.dev|matthewjohnston89/i);
+
+  const layout = await page.evaluate(() => {
+    const boxes = [...document.querySelectorAll("svg > g text")].map((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        text: el.textContent.trim().slice(0, 40),
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      };
+    });
+    const clipped = boxes.filter((b) => b.left < 0 || b.top < 0 || b.right > 1200 || b.bottom > 675);
+    const overlaps = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+          overlaps.push([a.text, b.text]);
+        }
+      }
+    }
+    return { clipped, overlaps };
+  });
+  assert.deepEqual(layout, { clipped: [], overlaps: [] });
+  assert.deepEqual(errors, []);
+});
+
+const boxesOverlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+await test("share card keeps the Ofgem cap label clear of the price trace when prices exceed the cap", async (t) => {
+  const highPrices = [
+    { ...mid, startTime: "2026-12-28T15:00:00Z", settlementPeriod: 31, price: 280 },
+    { ...mid, startTime: "2026-12-28T15:30:00Z", settlementPeriod: 32, price: 350 },
+    { ...mid, startTime: "2026-12-28T16:00:00Z", settlementPeriod: 33, price: 420 },
+    { ...mid, startTime: "2026-12-28T16:30:00Z", settlementPeriod: 34, price: 402 },
+    { ...mid, startTime: "2026-12-28T17:00:00Z", settlementPeriod: 35, price: 384 },
+  ];
+  const { page, errors } = await dashboard(t, {}, { MID: highPrices });
+  await page.setViewportSize({ width: 1200, height: 675 });
+  await page.goto("https://capshock.live/api/card.svg");
+
+  const text = (await page.locator("svg").first().textContent()).replace(/\s+/g, " ").trim();
+  assert.ok(text.includes("CapShock Live"));
+  assert.match(text, /38\.40 p\/kWh, 17% above/);
+  assert.doesNotMatch(text, /workers\.dev|matthewjohnston89/i);
+
+  const { texts, cap, trace, samples } = await page.evaluate(() => {
+    const allTexts = [...document.querySelectorAll("svg > g text")].map((el) => ({
+      text: el.textContent.trim(),
+      ...el.getBoundingClientRect().toJSON(),
+    }));
+    return {
+      texts: allTexts,
+      cap: allTexts.find((item) => item.text.includes("1 Jan 2027 Ofgem cap")),
+      trace: document.querySelector("path.trace").getBoundingClientRect().toJSON(),
+      samples: [...document.querySelectorAll("rect.sample")].map((el) => el.getBoundingClientRect().toJSON()),
+    };
+  });
+  const clipped = texts.filter((b) => b.left < 0 || b.top < 0 || b.right > 1200 || b.bottom > 675);
+  const overlaps = [];
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      if (boxesOverlap(texts[i], texts[j])) overlaps.push([texts[i].text, texts[j].text]);
+    }
+  }
+  const minSampleTop = Math.min(...samples.map((s) => s.top));
+  assert.deepEqual(clipped, []);
+  assert.deepEqual(overlaps, []);
+  assert.equal(boxesOverlap(cap, trace), false);
+  assert.equal(
+    samples.some((s) => boxesOverlap(cap, s)),
+    false,
+  );
+  assert.ok(cap.bottom < trace.top, `cap ${cap.bottom} >= trace ${trace.top}`);
+  assert.ok(cap.bottom < minSampleTop, `cap ${cap.bottom} >= sample ${minSampleTop}`);
+  assert.deepEqual(errors, []);
 });
 
 await test("keyboard, mobile lookup, refresh recovery and share card", async (t) => {

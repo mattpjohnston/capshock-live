@@ -46,7 +46,7 @@ export const stampDate = (value: string) => day(value) + " " + time(value);
 
 export function chart(
   s: Snapshot,
-  share: boolean,
+  share: false | { y: number; height: number },
   { points, start: windowStart, periods }: ReturnType<typeof priceSeries>,
 ) {
   const { cap, capExpired } = s;
@@ -108,7 +108,7 @@ export function chart(
     ticks.map((n) => `M0 ${y(n)}H720`).join("") +
     axis.map(({ x }) => (split ? `M${x} 32V48M${x} 72V288` : `M${x} 36V288`)).join("");
   const description = `GB half-hourly wholesale prices in pence per kilowatt hour, UTC. ${split ? "The scale breaks below the cap. " : ""}Use the table for exact prices.`;
-  const svg = `<svg ${share ? 'aria-hidden="true" x="80" y="224" width="1040" height="240"' : `role="img" aria-label="${description}" width="100%" height="100%"`} overflow="visible">
+  const svg = `<svg ${share ? `aria-hidden="true" x="80" y="${share.y}" width="1040" height="${share.height}"` : `role="img" aria-label="${description}" width="100%" height="100%"`} overflow="visible">
     ${share ? "" : `<title>${description}</title>`}
     <svg viewBox="0 0 720 288" preserveAspectRatio="none" overflow="visible" fill="none">
       <path d="${grid}" stroke="#2b2e31" vector-effect="non-scaling-stroke"/>
@@ -121,17 +121,19 @@ export function chart(
     </svg>${marks}
     </svg>`;
   if (share) {
+    const headerY = share.y + (Math.min(capExpired ? start : y(cap), start) * share.height) / 288 - 13;
+    const capLifted = !capExpired && y(cap) > start;
     return (
       svg +
       ticks
         .map(
           (n) =>
-            `<text x="68" y="${224 + (y(n) * 240) / 288 + 5}" font-size="16" text-anchor="end" fill="#a8adb2">${n}</text>`,
+            `<text x="68" y="${share.y + (y(n) * share.height) / 288 + 5}" font-size="16" text-anchor="end" fill="#a8adb2">${n}</text>`,
         )
         .join("") +
       (capExpired
-        ? `<text x="1120" y="237" text-anchor="end" font-size="18" fill="${highPrice}">${capExpiry}</text>`
-        : `<text x="1120" y="${224 + (y(cap) * 240) / 288 - 10}" text-anchor="end" font-size="18" fill="${red}">1 Jan 2027 Ofgem cap    ${cap} p/kWh</text>`)
+        ? `<text x="1120" y="${headerY}" text-anchor="end" font-size="18" fill="${highPrice}">${capExpiry}</text>`
+        : `${capLifted ? `<line x1="1092" y1="${headerY - 6}" x2="1120" y2="${headerY - 6}" stroke="${red}" stroke-dasharray="6 4"/>` : ""}<text x="${capLifted ? 1082 : 1120}" y="${headerY}" text-anchor="end" font-size="18" fill="${red}">1 Jan 2027 Ofgem cap    ${cap} p/kWh</text>`)
     );
   }
   const labels =
