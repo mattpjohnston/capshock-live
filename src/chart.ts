@@ -121,6 +121,8 @@ export function chart(
     </svg>${marks}
     </svg>`;
   if (share) {
+    const headerY = share.y + (Math.min(capExpired ? start : y(cap), start) * share.height) / 288 - 13;
+    const capLifted = !capExpired && y(cap) > start;
     return (
       svg +
       ticks
@@ -130,8 +132,8 @@ export function chart(
         )
         .join("") +
       (capExpired
-        ? `<text x="1120" y="${share.y + 13}" text-anchor="end" font-size="18" fill="${highPrice}">${capExpiry}</text>`
-        : `<text x="1120" y="${share.y + (y(cap) * share.height) / 288 - 10}" text-anchor="end" font-size="18" fill="${red}">1 Jan 2027 Ofgem cap    ${cap} p/kWh</text>`)
+        ? `<text x="1120" y="${headerY}" text-anchor="end" font-size="18" fill="${highPrice}">${capExpiry}</text>`
+        : `${capLifted ? `<line x1="1092" y1="${headerY - 6}" x2="1120" y2="${headerY - 6}" stroke="${red}" stroke-dasharray="6 4"/>` : ""}<text x="${capLifted ? 1082 : 1120}" y="${headerY}" text-anchor="end" font-size="18" fill="${red}">1 Jan 2027 Ofgem cap    ${cap} p/kWh</text>`)
     );
   }
   const labels =

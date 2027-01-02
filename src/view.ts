@@ -231,108 +231,40 @@ export function wholesaleReadings(s: Snapshot) {
       ]
     : [];
 }
-type HeadlineToken = { text: string; tone: "below" | "above" | null; suffix: string };
-
-const stripTags = (html: string) => html.replaceAll(/<[^>]+>/g, "");
-
-function tokenizeHeadline(html: string): HeadlineToken[] {
-  const tokens: HeadlineToken[] = [];
-  const pattern = /<(strong|data)(?:\s+class="(below|above)")?>([\s\S]*?)<\/\1>/g;
-  let cursor = 0;
-  const pushWords = (chunk: string) => {
-    for (const word of stripTags(chunk).trim().split(/\s+/)) {
-      if (word) tokens.push({ text: word, tone: null, suffix: "" });
-    }
-  };
-  for (const match of html.matchAll(pattern)) {
-    const start = match.index;
-    const tag = match[1];
-    const tone: HeadlineToken["tone"] = tag === "strong" ? (match[2] === "below" ? "below" : "above") : null;
-    pushWords(html.slice(cursor, start));
-    const inner = stripTags(match[3] ?? "").trim();
-    const after = html.slice(start + match[0].length);
-    const punct = /^[,.;:!?]+/.exec(after)?.[0] ?? "";
-    if (inner) {
-      tokens.push(tone ? { text: inner, tone, suffix: punct } : { text: inner + punct, tone: null, suffix: "" });
-    } else if (punct) {
-      pushWords(punct);
-    }
-    cursor = start + match[0].length + punct.length;
-  }
-  pushWords(html.slice(cursor));
-  return tokens;
-}
-
-function wrapTokens(tokens: HeadlineToken[], maxChars: number): HeadlineToken[][] {
-  const lines: HeadlineToken[][] = [];
-  let line: HeadlineToken[] = [];
-  let width = 0;
-  for (const token of tokens) {
-    const len = token.text.length + token.suffix.length;
-    if (line.length > 0 && width + 1 + len > maxChars) {
-      lines.push(line);
-      line = [token];
-      width = len;
+// Keep each reading and comparison on one line.
+function wrap(html: string, max: number) {
+  const words = html
+    .trim()
+    .replace(/<(data|strong)[^>]*>.*?<\/\1>/g, (reading) => reading.replaceAll(/ (?![^<]*>)/g, "\u00a0"))
+    .split(/ (?![^<]*>)/);
+  const lines: string[] = [];
+  for (const word of words) {
+    const line = lines.at(-1);
+    if (line !== undefined && (line + " " + word).replaceAll(/<[^>]+>/g, "").length <= max) {
+      lines[lines.length - 1] = line + " " + word;
     } else {
-      width += (line.length > 0 ? 1 : 0) + len;
-      line.push(token);
+      lines.push(word);
     }
   }
-  if (line.length > 0) lines.push(line);
-  return lines;
-}
-
-function renderHeadlineLine(tokens: HeadlineToken[]) {
-  const parts: string[] = [];
-  let plain = "";
-  const flushPlain = () => {
-    if (!plain) return;
-    parts.push(escape(plain));
-    plain = "";
-  };
-  for (const token of tokens) {
-    const space = parts.length > 0 || plain ? " " : "";
-    if (token.tone) {
-      if (space) plain += space;
-      flushPlain();
-      const fill = token.tone === "below" ? "#43e6ac" : "#ffc263";
-      parts.push(`<tspan fill="${fill}" font-weight="600">${escape(token.text)}</tspan>`);
-      if (token.suffix) plain = token.suffix;
-    } else {
-      plain += space + token.text;
-    }
-  }
-  flushPlain();
-  return parts.join("");
+  return lines.map((line) =>
+    line
+      .replaceAll("\u00a0", " ")
+      .replaceAll('<strong class="below">', '<tspan fill="#43e6ac" font-weight="600">')
+      .replaceAll('<strong class="above">', '<tspan fill="#ffc263" font-weight="600">')
+      .replaceAll("</strong>", "</tspan>")
+      .replaceAll(/<\/?(?:data|span)>/g, ""),
+  );
 }
 
 function cardHeadline(s: Snapshot) {
-  const html = headline(s);
-  const smallMatch = /<small>([\s\S]*?)<\/small>/.exec(html);
-  const leadHtml = (smallMatch ? html.replace(smallMatch[0], "") : html).trim();
-  const noteHtml = smallMatch?.[1]?.trim() ?? "";
-  const leadLines = wrapTokens(tokenizeHeadline(leadHtml), 94);
-  const noteLines = noteHtml ? wrapTokens(tokenizeHeadline(noteHtml), 112) : [];
-  const startY = 94;
-  const leadStep = 26;
-  const noteStep = 22;
-  const tspans: string[] = [];
-  let y = startY;
-  for (const [i, line] of leadLines.entries()) {
-    const dy = i === 0 ? "" : ` dy="${leadStep}"`;
-    if (i > 0) y += leadStep;
-    tspans.push(`<tspan x="70"${dy}>${renderHeadlineLine(line)}</tspan>`);
-  }
-  for (const [i, line] of noteLines.entries()) {
-    const step = i === 0 ? 24 : noteStep;
-    y += step;
-    tspans.push(
-      `<tspan x="70" dy="${step}" font-size="16" font-weight="400" fill="#b2b7ba">${renderHeadlineLine(line)}</tspan>`,
-    );
-  }
+  const [lead = "", note] = headline(s).split(/<\/?small>/);
+  const lines = wrap(lead, 94);
+  const y = 94 + (lines.length - 1) * 26;
+  const spans = lines.map((line, i) => `<tspan x="70"${i ? ' dy="26"' : ""}>${line}</tspan>`);
+  if (note) spans.push(`<tspan x="70" dy="24" font-size="16" font-weight="400" fill="#b2b7ba">${note}</tspan>`);
   return {
-    svg: `<text x="70" y="${startY}" font-size="19" font-weight="500">${tspans.join(" ")}</text>`,
-    bottom: y + 5,
+    svg: `<text x="70" y="94" font-size="19" font-weight="500">${spans.join(" ")}</text>`,
+    bottom: y + (note ? 29 : 5),
   };
 }
 
@@ -345,8 +277,7 @@ export function card(s: Snapshot) {
   const ruleY = head.bottom + 14;
   const metricsTop = ruleY + 14;
   const chartTop = metricsTop + 116;
-  const chartBottom = 502;
-  const chartHeight = Math.max(150, chartBottom - chartTop);
+  const chartHeight = 502 - chartTop;
   const facts = [
     ["Wind", s.fuel?.mix[0] ? `${s.fuel.mix[0].percent.toFixed(1)}%` : "—", "Elexon BMRS", stamp(s.fuel?.time, s)],
     [

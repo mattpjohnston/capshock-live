@@ -148,3 +148,26 @@ await test("share card renders above-cap, close-to-cap, negative, zero, expired 
     if (accent) assert.match(svg, accent, label);
   }
 });
+
+await test("share card lifts the Ofgem cap label above the plotted range when prices peak above the cap", () => {
+  const highPoints = [
+    { start: "2026-12-28T16:00:00Z", period: 33, date: "2026-12-28", gbpMwh: 420, penceKwh: 42, volumeMwh: 10 },
+    { start: "2026-12-28T17:00:00Z", period: 35, date: "2026-12-28", gbpMwh: 384, penceKwh: 38.4, volumeMwh: 10 },
+  ];
+  const svg = card(
+    makeSnapshot({
+      price: 38.4,
+      current: highPoints[1],
+      deltaPercent: ((38.4 - 32.69) / 32.69) * 100,
+      prices: highPoints,
+      rollingPrices: highPoints,
+    }),
+  );
+  const chartBox = /<svg aria-hidden="true" x="80" y="([\d.]+)" width="1040" height="([\d.]+)"/.exec(svg);
+  const capLabel =
+    /<text x="(\d+)" y="([\d.]+)" text-anchor="end" font-size="18" fill="#ff7575">1 Jan 2027 Ofgem cap/.exec(svg);
+  assert.ok(chartBox && capLabel);
+  const plotTop = Number(chartBox[1]) + (36 * Number(chartBox[2])) / 288;
+  assert.ok(Number(capLabel[2]) <= plotTop - 10, `cap label y=${capLabel[2]} should stay above plot top ${plotTop}`);
+  assert.match(svg, /<line x1="1092" y1="[\d.]+" x2="1120" y2="[\d.]+" stroke="#ff7575" stroke-dasharray="6 4"\/>/);
+});
