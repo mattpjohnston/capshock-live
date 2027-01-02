@@ -94,21 +94,23 @@ function windyHalfHour(
   };
 }
 
-await test("negative and zero prices name the event without percentages or rounded negative zero", async (t) => {
+await test("negative and zero prices keep settlement time and date without over-100% wording", async (t) => {
   const quote = { ...mid };
   const { page } = await dashboard(t, {}, { MID: [quote] });
   for (const [price, expected] of [
     [-52, "negative, at -5.20"],
     [-0.04, "negative, at -0.004"],
-    [0, "0.00"],
+    [0, "zero, at 0.00"],
   ]) {
     quote.price = price;
     await page.goto("https://capshock.live/");
+    const headline = await page.getByRole("heading", { level: 1 }).innerText();
     assert.equal(
-      await page.getByRole("heading", { level: 1 }).innerText(),
-      "The live GB wholesale electricity price is " + expected + " p/kWh.",
+      headline,
+      "The live GB wholesale electricity price for 17:00–17:30 UTC on 28 Dec 2026 is " + expected + " p/kWh.",
     );
-    const reading = expected.replace("negative, at ", "");
+    assert.doesNotMatch(headline, /101% below/i);
+    const reading = expected.replace(/^(?:negative|zero), at /, "");
     assert.equal(await page.locator(".quote data").textContent(), reading + "p/kWh");
     if (price < 0) assert.ok((await page.getByRole("main").innerText()).includes("low of " + reading + " p/kWh"));
     const chart = page.getByRole("group", { name: /Inspect recorded/ });

@@ -85,15 +85,18 @@ function headline(s: Snapshot) {
   const when = priceStatus(s) === "Live" ? "live" : "last recorded";
   const subject = `The <span>${when}</span> GB wholesale electricity price`;
   if (!s.current || s.price === null) return "The live GB wholesale electricity price is unavailable.";
-  if (s.price <= 0 || s.deltaPercent === null)
-    return `${subject} is ${s.price < 0 ? "negative, at " : ""}${price(s.price)} p/kWh.`;
+  const start = s.current.start;
+  if (s.price <= 0) {
+    const state = s.price < 0 ? "negative" : "zero";
+    return `${subject} for ${settlement(start)} on ${utcDate(start)} is ${state}, at <data>${price(s.price)} p/kWh</data>.`;
+  }
+  if (s.deltaPercent === null) return `${subject} is ${price(s.price)} p/kWh.`;
   const delta = s.deltaPercent;
   const gap = Math.round(Math.abs(delta));
   const comparison =
     gap === 0
       ? "close to"
       : `<strong class="${delta < 0 ? "below" : "above"}">${gap}% ${delta < 0 ? "below" : "above"}</strong>`;
-  const start = s.current.start;
   return `${subject} for ${settlement(start)} on ${utcDate(start)} is <data>${price(s.price)} p/kWh</data>, ${comparison} the GB average Direct Debit rate of <data>${s.cap} p/kWh</data> for Q1 2027. <small>Ofgem’s 1 January 2027 cap raises the typical gas and electricity bill by 26%.</small>`;
 }
 
