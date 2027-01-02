@@ -33,6 +33,8 @@ await test("instrument, chromeless embed and share card credit the sources", asy
     assert.match(body, /7\.23/);
     assert.doesNotMatch(body, /% (below|above) the cap|£\/hr|flagged acceptances/);
     if (path === "/") {
+      assert.match(body, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
+      assert.doesNotMatch(body, /raises the typical gas and electricity bill by 26%/);
       assert.match(body, /31.65p–34.44p<small>\/kWh/);
       assert.match(body, /42.88p–67.59p<small>\/day/);
       assert.match(body, /id="status"[^>]*><strong>Live<\/strong>.*Elexon, <time[^>]*>17:00–17:30 UTC/);
@@ -50,6 +52,7 @@ await test("instrument, chromeless embed and share card credit the sources", asy
       assert.match(body, /width="1200" height="675"/);
       assert.match(body, /CapShock Live/);
       assert.match(body, /78% below/);
+      assert.match(body, /Wholesale is not the household rate: the cap also covers networks and other costs\./);
       assert.doesNotMatch(body, /workers\.dev|matthewjohnston89|matt|johnston/i);
     }
   }
