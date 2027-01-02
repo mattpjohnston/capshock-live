@@ -76,7 +76,8 @@ h1,
 h2,
 h3,
 p,
-ul {
+ul,
+blockquote {
   margin: 0;
 }
 h1,
@@ -186,14 +187,12 @@ button,
 .cap,
 .buttons,
 dialog a,
-footer div,
 form {
   display: flex;
   align-items: center;
   gap: var(--space-03);
 }
-.heading,
-footer div {
+.heading {
   justify-content: space-between;
 }
 header {
@@ -748,13 +747,6 @@ footer {
   flex-wrap: wrap;
   gap: var(--space-03) var(--space-05);
 }
-footer div {
-  width: 100%;
-  color: var(--sub);
-  font-size: var(--caption);
-  margin-bottom: var(--space-03);
-  flex-wrap: wrap;
-}
 dialog {
   color: inherit;
   background: var(--panel);
@@ -966,10 +958,6 @@ dialog form {
   dialog {
     padding: var(--space-05);
   }
-  footer div {
-    align-items: start;
-    flex-direction: column;
-  }
 }
 @media (max-width: 23rem) {
   :root {
@@ -998,8 +986,7 @@ dialog form {
 }
 @container (width < 38rem) {
   .heading,
-  header nav,
-  footer div {
+  header nav {
     flex-wrap: wrap;
   }
 }
@@ -1195,6 +1182,9 @@ footer nav {
   color: var(--sub);
   font-size: var(--caption);
 }
+footer nav:last-of-type {
+  margin-bottom: var(--space-03);
+}
 footer nav:first-child {
   color: var(--ink);
   font-weight: var(--medium);
@@ -1321,6 +1311,44 @@ footer [aria-current] {
 .questions h3 {
   margin: 0;
 }
+.legal {
+  display: block;
+}
+.legal section {
+  display: grid;
+  grid-template-columns: minmax(0, 8fr) minmax(0, 16fr);
+  column-gap: var(--gutter);
+}
+.legal :is(p, ul, blockquote) {
+  margin-top: var(--space-04);
+}
+.legal section > div > :first-child {
+  margin-top: 0;
+}
+.legal h3 + p {
+  margin-top: var(--space-02);
+}
+.legal :is(ul, blockquote) {
+  max-width: 68ch;
+  color: var(--sub);
+  padding-left: var(--space-05);
+}
+.legal ul {
+  list-style: disc;
+}
+.legal li + li {
+  margin-top: var(--space-02);
+}
+.legal blockquote {
+  border-left: var(--rule);
+}
+.legal mark {
+  background: var(--selected);
+  color: var(--amber);
+  padding-inline: var(--space-02);
+  border-radius: var(--radius);
+  box-decoration-break: clone;
+}
 .matrix {
   overflow-x: auto;
   margin-top: var(--space-05);
@@ -1352,7 +1380,8 @@ footer [aria-current] {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
     column-gap: var(--space-04);
   }
-  .questions {
+  .questions,
+  .legal section {
     grid-template-columns: 100%;
     row-gap: var(--space-03);
   }

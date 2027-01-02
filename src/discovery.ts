@@ -11,6 +11,8 @@ export const market = {
 } as const;
 export const wind = { path: "/gb-wind-curtailment-live", name: "GB wind curtailment live" } as const;
 export const hubs = [retail, market, wind];
+export const privacy = { path: "/privacy", name: "Privacy notice" };
+export const terms = { path: "/terms", name: "Terms of service" };
 const guidesList = [...hubs, ...regionalCaps];
 const pages = [home, ...guidesList];
 export type Guide = (typeof guidesList)[number];

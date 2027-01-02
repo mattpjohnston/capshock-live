@@ -3,7 +3,7 @@ import { logo } from "./icons.ts";
 import type { Child } from "hono/jsx";
 import { renderToString } from "hono/jsx/dom/server";
 import { raw } from "hono/html";
-import { bmrs, home, hubs, neso, origin, retail, wind } from "./discovery.ts";
+import { bmrs, home, hubs, neso, origin, privacy, retail, terms, wind } from "./discovery.ts";
 import { january, locationAttributions, networkCredit, regionalCaps } from "./rates.ts";
 
 export const credits = [
@@ -19,7 +19,8 @@ type Page = {
   trail: Link[];
   modified?: string;
   coverage?: string;
-  readings: { name: string; value: number; unitText: string }[];
+  /** Omit on pages that publish no data, so their structured data makes no dataset claim. */
+  readings?: { name: string; value: number; unitText: string }[];
 };
 function structured(page: Page, url: string) {
   const publisher = { "@id": origin + "/#publisher" };
@@ -27,6 +28,7 @@ function structured(page: Page, url: string) {
   const data = { "@id": url + "#data" };
   const crumbs = { "@id": url + "#breadcrumbs" };
   const hasTrail = page.trail.length > 1;
+  const { readings } = page;
   const ofgem = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/";
   const pagePath = page.trail.at(-1)?.path;
   const sources = [
@@ -62,23 +64,27 @@ function structured(page: Page, url: string) {
       description: page.description,
       inLanguage: "en-GB",
       isPartOf: site,
-      mainEntity: data,
+      ...(readings ? { mainEntity: data } : {}),
       dateModified: page.modified,
       ...(hasTrail ? { breadcrumb: crumbs } : {}),
     },
-    {
-      "@type": "Dataset",
-      ...data,
-      name: page.title,
-      url,
-      description: page.description,
-      creator: publisher,
-      isBasedOn: sources.map((source) => ({ "@type": "Dataset", ...source })),
-      license: [...new Set(sources.map((source) => source.license))],
-      temporalCoverage: page.coverage ?? "2026-10-01/2027-03-31",
-      dateModified: page.modified,
-      variableMeasured: page.readings.map((r) => ({ "@type": "PropertyValue", ...r })),
-    },
+    ...(readings
+      ? [
+          {
+            "@type": "Dataset",
+            ...data,
+            name: page.title,
+            url,
+            description: page.description,
+            creator: publisher,
+            isBasedOn: sources.map((source) => ({ "@type": "Dataset", ...source })),
+            license: [...new Set(sources.map((source) => source.license))],
+            temporalCoverage: page.coverage ?? "2026-10-01/2027-03-31",
+            dateModified: page.modified,
+            variableMeasured: readings.map((r) => ({ "@type": "PropertyValue", ...r })),
+          },
+        ]
+      : []),
     ...(hasTrail
       ? [
           {
@@ -139,9 +145,14 @@ function Footer({ path, embed }: { path: string; embed: boolean }) {
               </a>
             ))}
           </nav>
-          <div>
+          <nav aria-label="Contact and legal">
             <a href="mailto:support@capshock.live">support@capshock.live</a>
-          </div>
+            {[privacy, terms].map((link) => (
+              <a href={link.path} aria-current={link.path === path ? "page" : undefined}>
+                {link.name}
+              </a>
+            ))}
+          </nav>
         </>
       )}
       {credits.map((credit) => (

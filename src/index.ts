@@ -1,5 +1,6 @@
 import { guides, llms, robots, sitemap } from "./discovery.ts";
 import { guide, notFound } from "./guides.tsx";
+import { legalPages } from "./legal.tsx";
 import { postcodePattern, emailPattern } from "./inputs.ts";
 import { collectArchive, csv, object, snapshot } from "./data.ts";
 import { ogPng } from "./og.ts";
@@ -111,10 +112,12 @@ export default {
     const api = path === "/api" || path.startsWith("/api/");
     const canonical = path.toLowerCase().replace(/\/$/, "");
     const route = guides.get(canonical);
-    if ((route || canonical === "/embed") && canonical !== path) {
+    const legal = legalPages.get(canonical);
+    if ((route || legal || canonical === "/embed") && canonical !== path) {
       url.pathname = canonical;
       return Response.redirect(url.href, 301);
     }
+    if (legal) return html(legal());
     if (route) return html(guide(route, await snapshot(url.origin, ctx, env.ALERTS)));
     const dashboard = path === "/" || path === "/embed";
     if (!dashboard && !api) return html(notFound(/^\/region(?:\/|$)/i.test(path)), false, 404);
